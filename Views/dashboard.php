@@ -216,11 +216,9 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                             <button class="post-action like-button <?= $isUpvoted ? 'liked' : '' ?>" type="button" data-reaction="upvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isUpvoted ? 'true' : 'false' ?>" aria-label="Upvote">
                                                 <span aria-hidden="true">↑</span> <span class="like-count"><?= $upvotes ?></span>
                                             </button>
-                                            <?php if ($announcement): ?>
-                                                <button class="post-action dislike-button <?= $isDownvoted ? 'disliked' : '' ?>" type="button" data-reaction="downvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isDownvoted ? 'true' : 'false' ?>" aria-label="Downvote">
+                                            <button class="post-action dislike-button <?= $isDownvoted ? 'disliked' : '' ?>" type="button" data-reaction="downvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isDownvoted ? 'true' : 'false' ?>" aria-label="Downvote">
                                                 <span aria-hidden="true">↓</span> <span class="dislike-count"><?= $downvotes ?></span>
                                             </button>
-                                            <?php endif; ?>
                                         </div>
                                     </div>
                                 </article>

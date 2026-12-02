@@ -146,6 +146,33 @@ final class PortalRepository
             $userReaction = $type;
         }
 
+        if ($userReaction !== null) {
+            $postStatement = $this->db->prepare(
+                'SELECT p.user_id, LEFT(p.title, 300) AS title,
+                        reactor.full_name AS reactor_name
+                 FROM posts p
+                 INNER JOIN users reactor ON reactor.id = :reactor_id
+                 WHERE p.id = :post_id'
+            );
+            $postStatement->execute([
+                'reactor_id' => $userId,
+                'post_id' => $postId,
+            ]);
+            $post = $postStatement->fetch();
+            if ($post === false) {
+                throw new DomainException('That community post is not available.');
+            }
+            if ((int) $post['user_id'] !== $userId) {
+                $verb = $type === 'upvote' ? 'upvoted' : 'downvoted';
+                $this->notify(
+                    (int) $post['user_id'],
+                    'reaction',
+                    $post['reactor_name'] . ' ' . $verb . ' your post: ' . $post['title'],
+                    '?page=home#post-' . $postId
+                );
+            }
+        }
+
         $countStmt = $this->db->prepare(
             "SELECT 
                 COUNT(*) AS total,
