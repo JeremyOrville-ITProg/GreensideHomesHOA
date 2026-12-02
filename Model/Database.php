@@ -59,6 +59,26 @@ final class Database
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
 
+        self::ensurePayMongoColumns(self::$connection);
+
         return self::$connection;
+    }
+
+    private static function ensurePayMongoColumns(PDO $db): void
+    {
+        $columns = $db->query("SHOW COLUMNS FROM payments LIKE 'provider'")->fetch();
+        if ($columns === false) {
+            $db->exec("ALTER TABLE payments ADD COLUMN provider VARCHAR(20) NULL AFTER proof_image");
+        }
+
+        $columns = $db->query("SHOW COLUMNS FROM payments LIKE 'provider_ref'")->fetch();
+        if ($columns === false) {
+            $db->exec("ALTER TABLE payments ADD COLUMN provider_ref VARCHAR(150) NULL AFTER provider");
+        }
+
+        $index = $db->query("SHOW INDEX FROM payments WHERE Key_name = 'idx_payments_provider_ref'")->fetch();
+        if ($index === false) {
+            $db->exec("CREATE INDEX idx_payments_provider_ref ON payments (provider_ref)");
+        }
     }
 }

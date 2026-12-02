@@ -192,6 +192,22 @@
         });
     });
     document.querySelector('[data-close-payment]')?.addEventListener('click', () => dialog?.close());
+    document.getElementById('paymongo-checkout-button')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const feeId = document.getElementById('proof-fee-id')?.value;
+        if (!feeId) {
+            toast('Choose a bill first.');
+            return;
+        }
+        button.disabled = true;
+        try {
+            const result = await request('paymongo-checkout', { fee_id: feeId });
+            window.location.assign(result.checkout_url);
+        } catch (error) {
+            toast(error.message);
+            button.disabled = false;
+        }
+    });
     dialog?.addEventListener('click', (event) => {
         if (event.target === dialog) dialog.close();
     });
@@ -248,4 +264,61 @@
             closeNotifications();
         }
     });
+
+    const mapCanvas = document.getElementById('subdivision-map-canvas');
+    const mapSelection = document.getElementById('map-selection');
+    let mapScale = 1;
+
+    if (mapCanvas) {
+        fetch('Assets/SDP GSH WITHOUT HOUSE ORIENTATION.svg')
+            .then((response) => {
+                if (!response.ok) throw new Error('The subdivision plan could not be loaded.');
+                return response.text();
+            })
+            .then((source) => {
+                const documentSvg = new DOMParser().parseFromString(source, 'image/svg+xml');
+                documentSvg.querySelectorAll('metadata, manifest').forEach((node) => node.remove());
+                const svg = document.importNode(documentSvg.documentElement, true);
+                svg.setAttribute('role', 'img');
+                svg.setAttribute('aria-label', 'Interactive Greenside subdivision plan');
+                mapCanvas.replaceChildren(svg);
+
+                const applyMapScale = () => {
+                    svg.style.transform = `scale(${mapScale})`;
+                    svg.style.width = `${1191 * mapScale}px`;
+                    svg.style.height = `${842 * mapScale}px`;
+                };
+
+                document.getElementById('map-zoom-in')?.addEventListener('click', () => {
+                    mapScale = Math.min(2.5, +(mapScale + 0.25).toFixed(2));
+                    applyMapScale();
+                });
+                document.getElementById('map-zoom-out')?.addEventListener('click', () => {
+                    mapScale = Math.max(0.5, +(mapScale - 0.25).toFixed(2));
+                    applyMapScale();
+                });
+                document.getElementById('map-zoom-reset')?.addEventListener('click', () => {
+                    mapScale = 1;
+                    applyMapScale();
+                    mapCanvas.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+                });
+
+                svg.addEventListener('click', (event) => {
+                    const point = svg.createSVGPoint();
+                    point.x = event.clientX;
+                    point.y = event.clientY;
+                    const svgPoint = point.matrixTransform(svg.getScreenCTM()?.inverse());
+                    svg.querySelectorAll('.map-selected').forEach((item) => item.classList.remove('map-selected'));
+                    const target = event.target.closest?.('path, use, g');
+                    if (target && target.tagName !== 'g') target.classList.add('map-selected');
+                    mapCanvas.classList.add('is-selected');
+                    if (mapSelection) {
+                        mapSelection.textContent = `Selected position: X ${Math.round(svgPoint.x)}, Y ${Math.round(svgPoint.y)} · Map zoom ${Math.round(mapScale * 100)}%`;
+                    }
+                });
+            })
+            .catch((error) => {
+                mapCanvas.innerHTML = `<p class="map-loading">${error.message}</p>`;
+            });
+    }
 })();

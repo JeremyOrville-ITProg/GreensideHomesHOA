@@ -988,3 +988,21 @@ h1 span { color: #e5ab4e; font-size: .75em; }
   .profile-admin-copy strong { font-size: 11px; }
   .profile-admin-copy small { max-width: 220px; font-size: 8px; }
 }
+
+/* Admin Subdivision Map Styles */
+.subdivision-card { margin-bottom: 14px; }
+.subdivision-card-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.subdivision-card-header h2 { margin: 3px 0 0; }
+.subdivision-card .eyebrow { color: var(--green); font-size: 9px; font-weight: 800; letter-spacing: 1.2px; }
+.map-controls { display: flex; gap: 6px; }
+.map-controls button { min-width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: #f8faf8; cursor: pointer; }
+.map-controls button:hover { border-color: #b9cbbf; background: var(--green-soft); }
+.subdivision-map { position: relative; overflow: hidden; min-height: 460px; border: 1px solid var(--line); border-radius: 10px; background: #eef3ef; }
+.subdivision-map-canvas { width: 100%; height: 460px; overflow: auto; cursor: crosshair; }
+.subdivision-map-canvas svg { display: block; width: 1191px; height: 842px; transform-origin: top left; background: #fff; }
+.subdivision-map-canvas svg path, .subdivision-map-canvas svg use { cursor: crosshair; }
+.subdivision-map-canvas svg path:hover, .subdivision-map-canvas svg use:hover { opacity: .72; }
+.subdivision-map-canvas .map-loading { display: grid; height: 460px; place-items: center; color: var(--muted); }
+.map-selection { position: absolute; right: 10px; bottom: 10px; max-width: calc(100% - 20px); border: 1px solid rgba(16,94,64,.12); border-radius: 8px; background: rgba(255,255,255,.94); padding: 8px 10px; color: var(--ink); font-size: 11px; box-shadow: var(--shadow); }
+.subdivision-map-canvas.is-selected svg .map-selected { fill: rgba(21,118,79,.18) !important; stroke: #15764f !important; stroke-width: 5 !important; }
+@media (max-width: 680px) { .subdivision-card-header { align-items: flex-end; } .subdivision-map, .subdivision-map-canvas { min-height: 360px; } .subdivision-map-canvas { height: 360px; } }

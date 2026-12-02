@@ -15,6 +15,7 @@ require_once __DIR__ . '/Model/UserRepository.php';
 require_once __DIR__ . '/Model/PortalRepository.php';
 require_once __DIR__ . '/Controller/AuthController.php';
 require_once __DIR__ . '/Controller/PortalController.php';
+require_once __DIR__ . '/Model/PayMongoClient.php';
 
 function e(mixed $value): string
 {

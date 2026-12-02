@@ -54,3 +54,30 @@ direct web access to application source and private upload directories.
 Resident registrations remain pending until an administrator approves them.
 Administrators can manage fees, expenses, payment reviews, resident approvals,
 and publish announcements.
+
+## PayMongo testing environment
+
+1. Create a PayMongo account and open the Developers section in Test mode.
+2. Copy `.env.example` to `.env` and set `PAYMONGO_SECRET_KEY` to a test secret key beginning with `sk_test_`.
+3. Start the portal on port 8080:
+
+   ```sh
+   ./start_portal.sh
+   ```
+
+4. Expose the local server for webhook delivery, for example with ngrok:
+
+   ```sh
+   ngrok http 8080
+   ```
+
+5. In PayMongo Developer settings, create a webhook for `checkout_session.payment.paid`, using:
+
+   ```text
+   https://YOUR-PUBLIC-TUNNEL/index.php?action=paymongo-webhook
+   ```
+
+6. Copy the webhook signing secret into `.env` as `PAYMONGO_WEBHOOK_SECRET`, then restart the PHP server.
+7. Open a bill in the resident portal, choose **Pay with PayMongo (Test)**, and complete the hosted checkout using PayMongo sandbox details.
+
+Keep test and live keys separate. Never commit `.env`, live secret keys, or webhook secrets.

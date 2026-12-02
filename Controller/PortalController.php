@@ -32,6 +32,19 @@ final class PortalController
             $this->showAuthPage($action);
             return;
         }
+        if ($action === 'paymongo-webhook' && $method === 'POST') {
+            $this->handlePayMongoWebhook();
+            return;
+        }
+        if ($action === 'paymongo-success') {
+            flash('success', 'PayMongo test checkout completed. Your payment will update when the webhook is received.');
+            redirect_to('index.php?page=bills');
+        }
+        if ($action === 'paymongo-cancel') {
+            flash('error', 'PayMongo test checkout was cancelled. No amount was charged.');
+            redirect_to('index.php?page=bills');
+        }
+
         if (!current_user()) {
             redirect_to('index.php?action=login');
         }
@@ -258,6 +271,48 @@ final class PortalController
                 }
                 flash('success', 'Expense recorded.');
                 redirect_to('index.php?page=admin');
+
+            case 'paymongo-checkout':
+                $feeId = filter_var($_POST['fee_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$feeId) {
+                    json_response(['success' => false, 'message' => 'Choose a valid fee.'], 422);
+                }
+
+                $payment = $this->portal->createPayMongoPayment($userId, (int) $feeId);
+                $baseUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://')
+                    . ($_SERVER['HTTP_HOST'] ?? '127.0.0.1:8080');
+                $amountCentavos = (int) round(((float) $payment['amount']) * 100);
+                $client = new PayMongoClient();
+                $checkout = $client->createCheckout([
+                    'send_email_receipt' => true,
+                    'show_description' => true,
+                    'show_line_items' => true,
+                    'description' => 'Greenside Homes HOA - ' . $payment['title'],
+                    'line_items' => [[
+                        'amount' => $amountCentavos,
+                        'currency' => 'PHP',
+                        'name' => $payment['title'],
+                        'quantity' => 1,
+                    ]],
+                    'payment_method_types' => ['gcash', 'paymaya', 'card'],
+                    'success_url' => $baseUrl . '/index.php?action=paymongo-success',
+                    'cancel_url' => $baseUrl . '/index.php?action=paymongo-cancel',
+                    'metadata' => [
+                        'payment_id' => (string) $payment['id'],
+                        'fee_id' => (string) $feeId,
+                        'user_id' => (string) $userId,
+                        'environment' => 'test',
+                    ],
+                ]);
+                $this->portal->setPayMongoCheckout(
+                    (int) $payment['id'],
+                    $checkout['id'],
+                    $checkout['checkout_url']
+                );
+                json_response([
+                    'success' => true,
+                    'checkout_url' => $checkout['checkout_url'],
+                ]);
         }
 
         http_response_code(404);
@@ -421,5 +476,54 @@ final class PortalController
     private function canAccessAdmin(array $user): bool
     {
         return $user['role'] === 'admin';
+    }
+
+    private function handlePayMongoWebhook(): never
+    {
+        $rawBody = (string) file_get_contents('php://input');
+        $signature = $_SERVER['HTTP_PAYMONGO_SIGNATURE'] ?? null;
+        $client = new PayMongoClient();
+        if (!$client->verifyWebhookSignature($rawBody, is_string($signature) ? $signature : null)) {
+            json_response(['success' => false, 'message' => 'Invalid webhook signature.'], 401);
+        }
+
+        $event = json_decode($rawBody, true);
+        if (!is_array($event)) {
+            json_response(['success' => false, 'message' => 'Invalid webhook payload.'], 400);
+        }
+
+        $type = (string) ($event['data']['attributes']['type']
+            ?? $event['data']['type']
+            ?? '');
+        if (!str_contains($type, 'payment.paid') && !str_contains($type, 'checkout_session.payment')) {
+            json_response(['success' => true, 'ignored' => true]);
+        }
+
+        $paymentId = null;
+        $checkoutId = null;
+        $walk = static function (mixed $value) use (&$walk, &$paymentId, &$checkoutId): void {
+            if (!is_array($value)) {
+                return;
+            }
+            foreach ($value as $key => $child) {
+                if ((string) $key === 'payment_id' && is_scalar($child)) {
+                    $paymentId = filter_var((string) $child, FILTER_VALIDATE_INT) ?: null;
+                }
+                if ((string) $key === 'checkout_session_id' && is_scalar($child)) {
+                    $checkoutId = (string) $child;
+                }
+                if ((string) $key === 'checkout_session' && is_array($child)) {
+                    $id = $child['data']['id'] ?? $child['id'] ?? null;
+                    if (is_scalar($id)) {
+                        $checkoutId = (string) $id;
+                    }
+                }
+                $walk($child);
+            }
+        };
+        $walk($event);
+
+        $this->portal->verifyPayMongoPayment($checkoutId, $paymentId);
+        json_response(['success' => true, 'received' => true]);
     }
 }

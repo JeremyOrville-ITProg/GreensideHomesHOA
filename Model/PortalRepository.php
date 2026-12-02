@@ -146,6 +146,33 @@ final class PortalRepository
             $userReaction = $type;
         }
 
+        if ($userReaction !== null) {
+            $postStatement = $this->db->prepare(
+                'SELECT p.user_id, LEFT(p.title, 300) AS title,
+                        reactor.full_name AS reactor_name
+                 FROM posts p
+                 INNER JOIN users reactor ON reactor.id = :reactor_id
+                 WHERE p.id = :post_id'
+            );
+            $postStatement->execute([
+                'reactor_id' => $userId,
+                'post_id' => $postId,
+            ]);
+            $post = $postStatement->fetch();
+            if ($post === false) {
+                throw new DomainException('That community post is not available.');
+            }
+            if ((int) $post['user_id'] !== $userId) {
+                $verb = $type === 'upvote' ? 'upvoted' : 'downvoted';
+                $this->notify(
+                    (int) $post['user_id'],
+                    'reaction',
+                    $post['reactor_name'] . ' ' . $verb . ' your post: ' . $post['title'],
+                    '?page=home#post-' . $postId
+                );
+            }
+        }
+
         $countStmt = $this->db->prepare(
             "SELECT 
                 COUNT(*) AS total,
@@ -416,6 +443,113 @@ final class PortalRepository
         $receipt = $statement->fetch();
 
         return $receipt === false ? null : $receipt;
+    }
+
+    public function createPayMongoPayment(int $userId, int $feeId): array
+    {
+        $this->db->beginTransaction();
+        try {
+            $fee = $this->db->prepare('SELECT title, amount FROM fees WHERE id = :id FOR UPDATE');
+            $fee->execute(['id' => $feeId]);
+            $row = $fee->fetch();
+            if ($row === false) {
+                throw new DomainException('The selected fee no longer exists.');
+            }
+
+            $latest = $this->db->prepare(
+                'SELECT status FROM payments WHERE user_id = :user_id AND fee_id = :fee_id
+                 ORDER BY id DESC LIMIT 1'
+            );
+            $latest->execute(['user_id' => $userId, 'fee_id' => $feeId]);
+            $latestStatus = $latest->fetchColumn();
+            if (in_array($latestStatus, ['pending', 'verified'], true)) {
+                throw new DomainException(
+                    $latestStatus === 'pending'
+                        ? 'A payment for this fee is already awaiting review.'
+                        : 'This fee has already been paid.'
+                );
+            }
+
+            $insert = $this->db->prepare(
+                "INSERT INTO payments (user_id, fee_id, amount, method, status, provider)
+                 VALUES (:user_id, :fee_id, :amount, 'e-wallet', 'pending', 'paymongo')"
+            );
+            $insert->execute([
+                'user_id' => $userId,
+                'fee_id' => $feeId,
+                'amount' => $row['amount'],
+            ]);
+            $paymentId = (int) $this->db->lastInsertId();
+            $this->db->commit();
+
+            return [
+                'id' => $paymentId,
+                'title' => (string) $row['title'],
+                'amount' => (string) $row['amount'],
+            ];
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function setPayMongoCheckout(int $paymentId, string $checkoutId, string $checkoutUrl): void
+    {
+        $statement = $this->db->prepare(
+            'UPDATE payments SET provider_ref = :checkout_id, reference_no = :checkout_id
+             WHERE id = :id AND status = \'pending\' AND provider = \'paymongo\''
+        );
+        $statement->execute([
+            'checkout_id' => $checkoutId,
+            'id' => $paymentId,
+        ]);
+    }
+
+    public function verifyPayMongoPayment(?string $checkoutId, ?int $paymentId): bool
+    {
+        if ($checkoutId !== null) {
+            $statement = $this->db->prepare(
+                'SELECT id FROM payments
+                 WHERE provider = \'paymongo\' AND provider_ref = :checkout_id AND status = \'pending\' LIMIT 1'
+            );
+            $statement->execute(['checkout_id' => $checkoutId]);
+            $row = $statement->fetch();
+            if ($row !== false) {
+                $paymentId = (int) $row['id'];
+            }
+        }
+
+        if ($paymentId === null) {
+            return false;
+        }
+
+        $statement = $this->db->prepare(
+            'UPDATE payments SET status = \'verified\', verified_at = CURRENT_TIMESTAMP
+             WHERE id = :id AND status = \'pending\' AND provider = \'paymongo\''
+        );
+        $statement->execute(['id' => $paymentId]);
+        if ($statement->rowCount() !== 1) {
+            return false;
+        }
+
+        $owner = $this->db->prepare('SELECT user_id, fee_id FROM payments WHERE id = :id');
+        $owner->execute(['id' => $paymentId]);
+        $payment = $owner->fetch();
+        if ($payment) {
+            $fee = $this->db->prepare('SELECT title FROM fees WHERE id = :id');
+            $fee->execute(['id' => $payment['fee_id']]);
+            $title = (string) $fee->fetchColumn();
+            $this->notify(
+                (int) $payment['user_id'],
+                'payment',
+                'Your PayMongo test payment for ' . $title . ' was verified.',
+                '?page=bills'
+            );
+        }
+
+        return true;
     }
 
     private function notify(int $userId, string $type, string $message, ?string $link): void

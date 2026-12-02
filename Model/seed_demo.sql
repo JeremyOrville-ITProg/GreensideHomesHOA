@@ -1,16 +1,12 @@
 USE greenside_hoa;
 
-SET FOREIGN_KEY_CHECKS = 0;
-
-TRUNCATE TABLE reactions;
-TRUNCATE TABLE notifications;
-TRUNCATE TABLE payments;
-TRUNCATE TABLE expenses;
-TRUNCATE TABLE fees;
-TRUNCATE TABLE posts;
-TRUNCATE TABLE users;
-
-SET FOREIGN_KEY_CHECKS = 1;
+DELETE FROM reactions;
+DELETE FROM notifications;
+DELETE FROM payments;
+DELETE FROM expenses;
+DELETE FROM fees;
+DELETE FROM posts;
+DELETE FROM users;
 
 INSERT INTO users (id, full_name, email, password_hash, phone, house_no, role, status, created_at) VALUES
 (1, 'HOA Administrator', 'admin@greenside.local', '$2y$12$N9NyZ1AaNwV81EwJEI4xLOt0bYE4vC7gp8G77CjUtSrlOHWvIZKGe', '0917-888-0001', 'Block 1 Lot 1', 'admin', 'approved', '2026-11-01 08:00:00'),
