@@ -36,6 +36,11 @@ final class PortalController
             redirect_to('index.php?action=login');
         }
 
+        // Community comments: route comment submissions to the JSON endpoint.
+        if ($action === 'comment' && $method === 'POST') {
+            $this->addComment();
+            return;
+        }
         if ($action === 'reaction' && $method === 'POST') {
             $this->toggleReaction();
             return;
@@ -91,6 +96,8 @@ final class PortalController
 
         $posts = $this->portal->posts();
         $postIds = array_map(static fn(array $post): int => (int) $post['id'], $posts);
+        // Community comments: load the comment threads for the visible posts.
+        $commentsByPost = $this->portal->commentsForPosts($postIds);
         $reactedPostIds = $this->portal->reactedPostIds((int) $user['id'], $postIds);
         $userReactions = $this->portal->userReactions((int) $user['id'], $postIds);
         $fees = $this->portal->feesForResident((int) $user['id']);
@@ -263,6 +270,25 @@ final class PortalController
         http_response_code(404);
         echo 'Not found.';
         exit;
+    }
+
+    // Community comments: validate and create a resident comment.
+    private function addComment(): never
+    {
+        verify_csrf();
+        $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+        $body = trim((string) ($_POST['body'] ?? ''));
+        if (!$postId || $body === '' || mb_strlen($body) > 2000) {
+            json_response(['error' => 'Enter a comment of up to 2,000 characters.'], 422);
+        }
+        $commentId = $this->portal->addComment($postId, (int) current_user()['id'], $body);
+        json_response([
+            'success' => true,
+            'id' => $commentId,
+            'body' => $body,
+            'full_name' => current_user()['full_name'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ], 201);
     }
 
     private function toggleReaction(): never

@@ -176,9 +176,11 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                         <div class="section-heading"><div><h2>Community board</h2></div></div>
 
                         <div class="post-list" id="post-list">
+                            <!-- Community comments: prepare each post's comment thread. -->
                             <?php foreach ($posts as $post):
                                 $announcement = (bool) $post['is_announcement'];
                                 $isReacted = in_array((int) $post['id'], $reactedPostIds, true);
+                                $postComments = $commentsByPost[(int) $post['id']] ?? [];
                                 $postCategory = $announcement ? 'announcement' : $post['category'];
                                 $statusClass = match ($post['status']) {
                                     'resolved' => 'tag-resolved',
@@ -216,10 +218,26 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                             <button class="post-action like-button <?= $isUpvoted ? 'liked' : '' ?>" type="button" data-reaction="upvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isUpvoted ? 'true' : 'false' ?>" aria-label="Upvote">
                                                 <span aria-hidden="true">↑</span> <span class="like-count"><?= $upvotes ?></span>
                                             </button>
+                                            <button class="post-action" type="button" data-comment aria-expanded="false" aria-controls="comments-<?= $postId ?>">
+                                                <span aria-hidden="true">▢</span> <span class="comment-count"><?= (int) ($post['comment_count'] ?? 0) ?></span>
+                                            </button>
                                             <button class="post-action dislike-button <?= $isDownvoted ? 'disliked' : '' ?>" type="button" data-reaction="downvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isDownvoted ? 'true' : 'false' ?>" aria-label="Downvote">
                                                 <span aria-hidden="true">↓</span> <span class="dislike-count"><?= $downvotes ?></span>
                                             </button>
                                         </div>
+                                    </div>
+                                    <!-- Community comments: display existing replies and the reply form. -->
+                                    <div class="comment-thread hidden" id="comments-<?= $postId ?>">
+                                        <?php foreach ($postComments as $comment): ?>
+                                            <div class="comment-item"><span class="avatar comment-avatar"><?= e($initials($comment['full_name'])) ?></span>
+                                                <p><strong><?= e($comment['full_name']) ?></strong><span><?= nl2br(e($comment['body'])) ?></span><small><?= e($relativeTime($comment['created_at'])) ?></small></p>
+                                            </div>
+                                        <?php endforeach; ?>
+                                        <form class="inline-comment-form" data-comment-form data-post-id="<?= $postId ?>">
+                                            <label class="sr-only" for="reply-<?= $postId ?>">Write a reply</label>
+                                            <input id="reply-<?= $postId ?>" name="body" type="text" maxlength="2000" placeholder="Write a reply..." required>
+                                            <button type="submit">Reply</button>
+                                        </form>
                                     </div>
                                 </article>
                             <?php endforeach; ?>
