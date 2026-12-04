@@ -141,6 +141,46 @@ final class PortalController
                 flash('success', 'Your post was shared with the community.');
                 redirect_to('index.php?page=home');
 
+            // Validate post changes and let only the author or an admin update it.
+            case 'edit-post':
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                $body = trim((string) ($_POST['body'] ?? ''));
+                $category = (string) ($_POST['category'] ?? '');
+                if (!$postId || $title === '' || mb_strlen($title) > 200
+                    || $body === '' || mb_strlen($body) > 10000
+                    || !in_array($category, ['concern', 'question', 'suggestion'], true)) {
+                    flash('error', 'Enter a post title and message and choose a valid category.');
+                    redirect_to('index.php?page=home');
+                }
+                if (!$this->portal->updatePost(
+                    $postId,
+                    $userId,
+                    $user['role'] === 'admin',
+                    $title,
+                    $body,
+                    $category
+                )) {
+                    flash('error', 'That post is unavailable or you do not have permission to edit it.');
+                    redirect_to('index.php?page=home');
+                }
+                flash('success', 'Your post was updated.');
+                redirect_to('index.php?page=home');
+
+            // Archive without deleting, restricted to the author or an admin.
+            case 'archive-post':
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$postId) {
+                    flash('error', 'Choose a valid post to archive.');
+                    redirect_to('index.php?page=home');
+                }
+                if (!$this->portal->archivePost($postId, $userId, $user['role'] === 'admin')) {
+                    flash('error', 'That post is unavailable or you do not have permission to archive it.');
+                    redirect_to('index.php?page=home');
+                }
+                flash('success', 'The post was archived, not deleted.');
+                redirect_to('index.php?page=home');
+
             case 'create-announcement':
                 $this->requireRole(['admin']);
                 $title = trim((string) ($_POST['title'] ?? ''));

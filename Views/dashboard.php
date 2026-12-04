@@ -178,7 +178,10 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                         <div class="post-list" id="post-list">
                             <!-- Community comments: prepare each post's comment thread. -->
                             <?php foreach ($posts as $post):
+                                $postId = (int) $post['id'];
                                 $announcement = (bool) $post['is_announcement'];
+                                $canManagePost = $user['role'] === 'admin'
+                                    || (int) $post['user_id'] === (int) $user['id'];
                                 $isReacted = in_array((int) $post['id'], $reactedPostIds, true);
                                 $postComments = $commentsByPost[(int) $post['id']] ?? [];
                                 $postCategory = $announcement ? 'announcement' : $post['category'];
@@ -199,6 +202,37 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                         <?php if (!$announcement && $post['status'] !== 'open'): ?>
                                             <span class="post-tag <?= $statusClass ?>"><?= e(str_replace('_', ' ', ucfirst($post['status']))) ?></span>
                                         <?php endif; ?>
+
+                                        <!-- Post management controls: owner/admin edit and archive forms. -->
+                                        <?php if ($canManagePost): ?>
+                                            <details class="post-management">
+                                                <summary>Manage Post</summary>
+                                                <div class="post-management-panel">
+                                                    <form method="post" action="index.php?action=edit-post" class="admin-form">
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <label for="edit-title-<?= $postId ?>">Title</label>
+                                                        <input id="edit-title-<?= $postId ?>" name="title" type="text" maxlength="200" value="<?= e($post['title']) ?>" required>
+                                                        <label for="edit-category-<?= $postId ?>">Category</label>
+                                                        <select id="edit-category-<?= $postId ?>" name="category" required>
+                                                            <?php foreach ($categoryNames as $category => $categoryName): ?>
+                                                                <option value="<?= e($category) ?>" <?= $post['category'] === $category ? 'selected' : '' ?>><?= e($categoryName) ?></option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                        <label for="edit-body-<?= $postId ?>">Message</label>
+                                                        <textarea id="edit-body-<?= $postId ?>" name="body" rows="4" maxlength="10000" required><?= e($post['body']) ?></textarea>
+                                                        <button class="button button-primary" type="submit">Save changes</button>
+                                                    </form>
+                                                    <form method="post" action="index.php?action=archive-post" data-archive-post>
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <button class="button button-logout" type="submit">Archive post</button>
+                                                        <p class="archive-note">This hides the post from the feed without deleting it.</p>
+                                                    </form>
+                                                </div>
+                                            </details>
+                                        <?php endif; ?>
+                                        
                                     </div>
                                     <h3><?= e($post['title']) ?></h3>
                                     <p class="post-copy"><?= nl2br(e($post['body'])) ?></p>
@@ -207,7 +241,6 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                     <?php endif; ?>
                                     <div class="post-footer">
                                         <?php
-                                            $postId = (int) $post['id'];
                                             $postReaction = ($userReactions ?? [])[$postId] ?? ($isReacted ? 'upvote' : null);
                                             $isUpvoted = $postReaction === 'upvote';
                                             $isDownvoted = $postReaction === 'downvote';
@@ -226,7 +259,7 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                             </button>
                                         </div>
                                     </div>
-                                    <!-- Community comments: display existing replies and the reply form. -->
+                                    <!-- Community Comments: display existing replies and the reply form. -->
                                     <div class="comment-thread hidden" id="comments-<?= $postId ?>">
                                         <?php foreach ($postComments as $comment): ?>
                                             <div class="comment-item"><span class="avatar comment-avatar"><?= e($initials($comment['full_name'])) ?></span>

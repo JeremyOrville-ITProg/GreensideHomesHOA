@@ -118,6 +118,15 @@
         });
     });
 
+    // Post management: confirm archiving before submitting the form.
+    document.querySelectorAll('[data-archive-post]').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (!window.confirm('Archive this post? It will be hidden from the feed but not deleted.')) {
+                event.preventDefault();
+            }
+        });
+    });
+
     document.querySelectorAll('[data-reaction]').forEach((button) => {
         button.addEventListener('click', async () => {
             try {

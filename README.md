@@ -44,8 +44,8 @@ direct web access to application source and private upload directories.
 ## Features
 
 - Resident registration, administrator approval, and password-hash sign-in.
-- Community posts, one reaction per user/post, and administrator
-  announcements with resident notifications.
+- Community posts with owner/admin editing and archiving, one reaction per
+  user/post, and administrator announcements with resident notifications.
 - Fee creation, private receipt submission, payment verification, expense
   recording, payment history, and notifications.
 - Role checks, CSRF validation, PDO prepared statements, file type and size

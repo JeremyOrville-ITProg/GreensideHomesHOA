@@ -7,9 +7,9 @@ final class PortalRepository
     {
     }
 
+    // Return active posts with their author and engagement counts.
     public function posts(): array
     {
-        // Community comments: include the comment count in each post record.
         return $this->db->query(
             'SELECT p.id, p.user_id, p.title, p.body, p.post_image, p.category, p.status,
                     p.is_announcement, p.is_pinned, p.created_at,
@@ -20,10 +20,67 @@ final class PortalRepository
                     (SELECT COUNT(*) FROM reactions r WHERE r.post_id = p.id) AS reaction_count
              FROM posts p
              INNER JOIN users u ON u.id = p.user_id
-             WHERE u.status = \'approved\'
+             WHERE u.status = \'approved\' AND p.is_archived = FALSE
              ORDER BY p.is_pinned DESC, p.created_at DESC
              LIMIT 100'
         )->fetchAll();
+    }
+
+    // Edit an active post only when the user owns it or is an administrator.
+    public function updatePost(
+        int $postId,
+        int $userId,
+        bool $isAdmin,
+        string $title,
+        string $body,
+        string $category
+    ): bool {
+        $this->db->beginTransaction();
+        try {
+            $ownerStatement = $this->db->prepare(
+                'SELECT user_id FROM posts WHERE id = :id AND is_archived = FALSE FOR UPDATE'
+            );
+            $ownerStatement->execute(['id' => $postId]);
+            $ownerId = $ownerStatement->fetchColumn();
+            if ($ownerId === false || (!$isAdmin && (int) $ownerId !== $userId)) {
+                $this->db->rollBack();
+                return false;
+            }
+
+            $statement = $this->db->prepare(
+                'UPDATE posts SET title = :title, body = :body, category = :category WHERE id = :id'
+            );
+            $statement->execute([
+                'title' => trim($title),
+                'body' => trim($body),
+                'category' => $category,
+                'id' => $postId,
+            ]);
+            $this->db->commit();
+
+            return true;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    // Hide an active post from the feed without deleting its record.
+    public function archivePost(int $postId, int $userId, bool $isAdmin): bool
+    {
+        $statement = $this->db->prepare(
+            'UPDATE posts SET is_archived = TRUE
+             WHERE id = :id AND is_archived = FALSE AND (user_id = :user_id OR :is_admin = TRUE)'
+        );
+        $statement->execute([
+            'id' => $postId,
+            'user_id' => $userId,
+            'is_admin' => $isAdmin,
+        ]);
+
+        return $statement->rowCount() === 1;
     }
 
     // Community comments: fetch approved-user comments grouped by post ID.
