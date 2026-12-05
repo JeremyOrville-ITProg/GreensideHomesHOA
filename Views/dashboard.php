@@ -167,6 +167,13 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
             <?php endif; ?>
 
             <section class="page-view <?= $page === 'home' ? '' : 'hidden' ?>" id="page-home" aria-labelledby="welcome-title" aria-hidden="<?= $page !== 'home' ? 'true' : 'false' ?>">
+            <!-- Community Hero Page -->
+                <div class="community-hero" role="img" aria-label="Greenside Homes community">
+                    <img src="Assets/greensidehomesgate.jpg" alt="">
+                </div>
+            <!-- -->
+                    
+                
                 <div class="welcome-row">
                     <div><h1 id="welcome-title">Welcome, <?= e($userName) ?></h1></div>
                     <button class="button button-primary desktop-create" type="button" data-page="create"><span class="button-plus" aria-hidden="true">＋</span> Create a post</button>

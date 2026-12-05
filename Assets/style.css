@@ -17,6 +17,12 @@
 }
 
 * { box-sizing: border-box; }
+/* removes the scrollbar */
+html, body {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
 
 body {
   margin: 0;
@@ -124,6 +130,37 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .mobile-brand { display: none; }
 
 .main-content { width: min(1170px, 100%); margin: 0 auto; padding: 36px 39px 64px; }
+
+/* Styling for the Welcome Image (Greenside Homes Gate) */
+.community-hero {
+  position: relative;
+  left: 50%;
+  height: 320px;
+  width: calc(100vw - 276px);
+  margin-top: -24px;
+  margin-bottom: 24px;
+  overflow: hidden;
+  border: 1px solid rgba(21, 118, 79, .12);
+  border-radius: 14px;
+  background: #dfece3;
+  transform: translateX(-50%);
+}
+.community-hero img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center 48%;
+  filter: blur(6px) saturate(.85);
+  opacity: .72;
+}
+.community-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(16, 94, 64, .18), rgba(255, 255, 255, .05));
+}
+/* */
 .welcome-row, .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
 .eyebrow { margin: 0 0 8px; color: #8b9890; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
 h1, h2, h3, p { margin-top: 0; }
@@ -426,6 +463,7 @@ h1 span { color: #e5ab4e; font-size: .75em; }
 @media (max-width: 1120px) {
   .sidebar { width: 225px; }
   .app-shell { margin-left: 225px; }
+  .community-hero { width: calc(100vw - 249px); }
   .main-content { padding-right: 25px; padding-left: 25px; }
   .topbar { padding-right: 25px; padding-left: 25px; }
   .dashboard-grid { grid-template-columns: minmax(0, 1fr) 255px; gap: 17px; }
@@ -441,6 +479,7 @@ h1 span { color: #e5ab4e; font-size: .75em; }
   .nav-link { justify-content: center; padding: 0; }
   .app-shell { margin-left: 68px; }
   .main-content { padding: 28px 20px 50px; }
+  .community-hero { width: calc(100vw - 92px); height: 260px; }
   .topbar { height: 60px; padding: 0 20px; }
   .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
   .dashboard-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -457,6 +496,7 @@ h1 span { color: #e5ab4e; font-size: .75em; }
   .sidebar { display: none; }
   .app-shell { margin-left: 0; padding-bottom: 72px; }
   .topbar { position: sticky; height: 57px; padding: 0 17px; }
+  .community-hero { width: calc(100vw - 24px); height: 200px; margin-bottom: 18px; border-radius: 12px; }
   .topbar-branding { display: flex; align-items: center; gap: 8px; }
   .topbar-branding .brand-mark { width: 31px; height: 31px; border-radius: 9px; }
   .brand-greeting { font-size: 13px; }
@@ -620,6 +660,7 @@ h1 span { color: #e5ab4e; font-size: .75em; }
 
 @media (max-width: 640px) {
   .main-content { padding: 17px 12px 26px; }
+  .community-hero { margin-top: -17px; }
   .welcome-row, .page-heading { margin-bottom: 14px; }
   .welcome-row h1 { font-size: 23px; }
   .section-heading { margin-bottom: 8px; }
