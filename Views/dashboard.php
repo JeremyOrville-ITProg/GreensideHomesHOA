@@ -180,7 +180,19 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                 </div>
                 <div class="dashboard-grid">
                     <div class="feed-column">
-                        <div class="section-heading"><div><h2>Community board</h2></div></div>
+                        <div class="section-heading">
+                            <div><h2>Community board</h2></div>
+                            <details class="feed-filter-menu">
+                                <summary aria-label="Filter community posts. Current filter: Announcements." title="Filter announcements">...</summary>
+                                <div class="feed-filter-options" role="group" aria-label="Filter community posts">
+                                    <button class="feed-filter-option" type="button" data-feed-filter="all" data-feed-label="All posts" aria-pressed="false">All posts <span><?= count($posts) ?></span></button>
+                                    <button class="feed-filter-option selected" type="button" data-feed-filter="announcement" data-feed-label="Announcements" aria-pressed="true">Announcements <span><?= $categoryCounts['announcement'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="concern" data-feed-label="Concerns" aria-pressed="false">Concerns <span><?= $categoryCounts['concern'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="question" data-feed-label="Questions" aria-pressed="false">Questions <span><?= $categoryCounts['question'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="suggestion" data-feed-label="Suggestions" aria-pressed="false">Suggestions <span><?= $categoryCounts['suggestion'] ?></span></button>
+                                </div>
+                            </details>
+                        </div>
 
                         <div class="post-list" id="post-list">
                             <!-- Community comments: prepare each post's comment thread. -->
@@ -198,7 +210,7 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                     default => 'tag-open',
                                 };
                             ?>
-                                <article class="post-card <?= $announcement ? 'pinned-post' : '' ?>" id="post-<?= (int) $post['id'] ?>"
+                                <article class="post-card <?= $announcement ? 'pinned-post' : 'hidden' ?>" id="post-<?= (int) $post['id'] ?>"
                                          data-category="<?= e($postCategory) ?>" data-announcement="<?= $announcement ? 'true' : 'false' ?>">
                                     <?php if ($announcement): ?>
                                         <div class="pinned-ribbon"><svg viewBox="0 0 24 24" aria-hidden="true" class="pin-icon"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h.5a1.5 1.5 0 0 0 0-3h-7a1.5 1.5 0 0 0 0 3H9v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"></path></svg> <?= $post['is_pinned'] ? 'PINNED ANNOUNCEMENT' : 'COMMUNITY ANNOUNCEMENT' ?><span class="post-time"><?= e($relativeTime($post['created_at'])) ?></span></div>
@@ -283,6 +295,7 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                             <?php endforeach; ?>
                         </div>
                         <p class="empty-state <?= $posts === [] ? '' : 'hidden' ?>" id="empty-feed">No posts yet. Start a conversation with your neighbors.</p>
+                        <p class="empty-state <?= $posts !== [] && $categoryCounts['announcement'] === 0 ? '' : 'hidden' ?>" id="filtered-empty-feed">No posts in this category yet.</p>
                     </div>
                 </div>
             </section>

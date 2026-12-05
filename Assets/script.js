@@ -62,14 +62,23 @@
                 filter.classList.toggle('selected', filter === button);
                 filter.setAttribute('aria-pressed', String(filter === button));
             });
+            const posts = document.querySelectorAll('.post-card[data-category]');
             let visible = 0;
-            document.querySelectorAll('.post-card[data-category]').forEach((post) => {
+            posts.forEach((post) => {
                 const matches = button.dataset.feedFilter === 'all'
                     || post.dataset.category === button.dataset.feedFilter;
                 post.classList.toggle('hidden', !matches);
                 if (matches) visible++;
             });
-            document.getElementById('empty-feed')?.classList.toggle('hidden', visible !== 0);
+            document.getElementById('empty-feed')?.classList.toggle('hidden', posts.length !== 0);
+            document.getElementById('filtered-empty-feed')?.classList.toggle('hidden', posts.length === 0 || visible !== 0);
+            const menu = button.closest('.feed-filter-menu');
+            if (menu) {
+                const summary = menu.querySelector('summary');
+                summary?.setAttribute('aria-label', `Filter community posts. Current filter: ${button.dataset.feedLabel}.`);
+                menu.open = false;
+                summary?.focus();
+            }
         });
     });
 
