@@ -167,18 +167,42 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
             <?php endif; ?>
 
             <section class="page-view <?= $page === 'home' ? '' : 'hidden' ?>" id="page-home" aria-labelledby="welcome-title" aria-hidden="<?= $page !== 'home' ? 'true' : 'false' ?>">
+            <!-- Community Hero Page -->
+                <div class="community-hero" role="img" aria-label="Greenside Homes community">
+                    <img src="Assets/greensidehomesgate.jpg" alt="">
+                </div>
+            <!-- -->
+                    
+                
                 <div class="welcome-row">
                     <div><h1 id="welcome-title">Welcome, <?= e($userName) ?></h1></div>
                     <button class="button button-primary desktop-create" type="button" data-page="create"><span class="button-plus" aria-hidden="true">＋</span> Create a post</button>
                 </div>
                 <div class="dashboard-grid">
                     <div class="feed-column">
-                        <div class="section-heading"><div><h2>Community board</h2></div></div>
+                        <div class="section-heading">
+                            <div><h2>Community board</h2></div>
+                            <details class="feed-filter-menu">
+                                <summary aria-label="Filter community posts. Current filter: Announcements." title="Filter announcements">...</summary>
+                                <div class="feed-filter-options" role="group" aria-label="Filter community posts">
+                                    <button class="feed-filter-option" type="button" data-feed-filter="all" data-feed-label="All posts" aria-pressed="false">All posts <span><?= count($posts) ?></span></button>
+                                    <button class="feed-filter-option selected" type="button" data-feed-filter="announcement" data-feed-label="Announcements" aria-pressed="true">Announcements <span><?= $categoryCounts['announcement'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="concern" data-feed-label="Concerns" aria-pressed="false">Concerns <span><?= $categoryCounts['concern'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="question" data-feed-label="Questions" aria-pressed="false">Questions <span><?= $categoryCounts['question'] ?></span></button>
+                                    <button class="feed-filter-option" type="button" data-feed-filter="suggestion" data-feed-label="Suggestions" aria-pressed="false">Suggestions <span><?= $categoryCounts['suggestion'] ?></span></button>
+                                </div>
+                            </details>
+                        </div>
 
                         <div class="post-list" id="post-list">
+                            <!-- Community comments: prepare each post's comment thread. -->
                             <?php foreach ($posts as $post):
+                                $postId = (int) $post['id'];
                                 $announcement = (bool) $post['is_announcement'];
+                                $canManagePost = $user['role'] === 'admin'
+                                    || (int) $post['user_id'] === (int) $user['id'];
                                 $isReacted = in_array((int) $post['id'], $reactedPostIds, true);
+                                $postComments = $commentsByPost[(int) $post['id']] ?? [];
                                 $postCategory = $announcement ? 'announcement' : $post['category'];
                                 $statusClass = match ($post['status']) {
                                     'resolved' => 'tag-resolved',
@@ -186,7 +210,7 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                     default => 'tag-open',
                                 };
                             ?>
-                                <article class="post-card <?= $announcement ? 'pinned-post' : '' ?>" id="post-<?= (int) $post['id'] ?>"
+                                <article class="post-card <?= $announcement ? 'pinned-post' : 'hidden' ?>" id="post-<?= (int) $post['id'] ?>"
                                          data-category="<?= e($postCategory) ?>" data-announcement="<?= $announcement ? 'true' : 'false' ?>">
                                     <?php if ($announcement): ?>
                                         <div class="pinned-ribbon"><svg viewBox="0 0 24 24" aria-hidden="true" class="pin-icon"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h.5a1.5 1.5 0 0 0 0-3h-7a1.5 1.5 0 0 0 0 3H9v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"></path></svg> <?= $post['is_pinned'] ? 'PINNED ANNOUNCEMENT' : 'COMMUNITY ANNOUNCEMENT' ?><span class="post-time"><?= e($relativeTime($post['created_at'])) ?></span></div>
@@ -197,6 +221,37 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                         <?php if (!$announcement && $post['status'] !== 'open'): ?>
                                             <span class="post-tag <?= $statusClass ?>"><?= e(str_replace('_', ' ', ucfirst($post['status']))) ?></span>
                                         <?php endif; ?>
+
+                                        <!-- Post management controls: owner/admin edit and archive forms. -->
+                                        <?php if ($canManagePost): ?>
+                                            <details class="post-management">
+                                                <summary>Manage Post</summary>
+                                                <div class="post-management-panel">
+                                                    <form method="post" action="index.php?action=edit-post" class="admin-form">
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <label for="edit-title-<?= $postId ?>">Title</label>
+                                                        <input id="edit-title-<?= $postId ?>" name="title" type="text" maxlength="200" value="<?= e($post['title']) ?>" required>
+                                                        <label for="edit-category-<?= $postId ?>">Category</label>
+                                                        <select id="edit-category-<?= $postId ?>" name="category" required>
+                                                            <?php foreach ($categoryNames as $category => $categoryName): ?>
+                                                                <option value="<?= e($category) ?>" <?= $post['category'] === $category ? 'selected' : '' ?>><?= e($categoryName) ?></option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                        <label for="edit-body-<?= $postId ?>">Message</label>
+                                                        <textarea id="edit-body-<?= $postId ?>" name="body" rows="4" maxlength="10000" required><?= e($post['body']) ?></textarea>
+                                                        <button class="button button-primary" type="submit">Save changes</button>
+                                                    </form>
+                                                    <form method="post" action="index.php?action=archive-post" data-archive-post>
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <button class="button button-logout" type="submit">Archive post</button>
+                                                        <p class="archive-note">This hides the post from the feed without deleting it.</p>
+                                                    </form>
+                                                </div>
+                                            </details>
+                                        <?php endif; ?>
+                                        
                                     </div>
                                     <h3><?= e($post['title']) ?></h3>
                                     <p class="post-copy"><?= nl2br(e($post['body'])) ?></p>
@@ -205,7 +260,6 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                     <?php endif; ?>
                                     <div class="post-footer">
                                         <?php
-                                            $postId = (int) $post['id'];
                                             $postReaction = ($userReactions ?? [])[$postId] ?? ($isReacted ? 'upvote' : null);
                                             $isUpvoted = $postReaction === 'upvote';
                                             $isDownvoted = $postReaction === 'downvote';
@@ -216,15 +270,35 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                             <button class="post-action like-button <?= $isUpvoted ? 'liked' : '' ?>" type="button" data-reaction="upvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isUpvoted ? 'true' : 'false' ?>" aria-label="Upvote">
                                                 <span aria-hidden="true">↑</span> <span class="like-count"><?= $upvotes ?></span>
                                             </button>
+<<<<<<< HEAD
+=======
+                                            <button class="post-action" type="button" data-comment aria-expanded="false" aria-controls="comments-<?= $postId ?>">
+                                                <span aria-hidden="true">▢</span> <span class="comment-count"><?= (int) ($post['comment_count'] ?? 0) ?></span>
+                                            </button>
+>>>>>>> origin/GreensideSoftReset
                                             <button class="post-action dislike-button <?= $isDownvoted ? 'disliked' : '' ?>" type="button" data-reaction="downvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isDownvoted ? 'true' : 'false' ?>" aria-label="Downvote">
                                                 <span aria-hidden="true">↓</span> <span class="dislike-count"><?= $downvotes ?></span>
                                             </button>
                                         </div>
                                     </div>
+                                    <!-- Community Comments: display existing replies and the reply form. -->
+                                    <div class="comment-thread hidden" id="comments-<?= $postId ?>">
+                                        <?php foreach ($postComments as $comment): ?>
+                                            <div class="comment-item"><span class="avatar comment-avatar"><?= e($initials($comment['full_name'])) ?></span>
+                                                <p><strong><?= e($comment['full_name']) ?></strong><span><?= nl2br(e($comment['body'])) ?></span><small><?= e($relativeTime($comment['created_at'])) ?></small></p>
+                                            </div>
+                                        <?php endforeach; ?>
+                                        <form class="inline-comment-form" data-comment-form data-post-id="<?= $postId ?>">
+                                            <label class="sr-only" for="reply-<?= $postId ?>">Write a reply</label>
+                                            <input id="reply-<?= $postId ?>" name="body" type="text" maxlength="2000" placeholder="Write a reply..." required>
+                                            <button type="submit">Reply</button>
+                                        </form>
+                                    </div>
                                 </article>
                             <?php endforeach; ?>
                         </div>
                         <p class="empty-state <?= $posts === [] ? '' : 'hidden' ?>" id="empty-feed">No posts yet. Start a conversation with your neighbors.</p>
+                        <p class="empty-state <?= $posts !== [] && $categoryCounts['announcement'] === 0 ? '' : 'hidden' ?>" id="filtered-empty-feed">No posts in this category yet.</p>
                     </div>
                 </div>
             </section>

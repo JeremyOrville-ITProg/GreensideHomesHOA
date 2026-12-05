@@ -1,6 +1,11 @@
 USE greenside_hoa;
 
 DELETE FROM reactions;
+<<<<<<< HEAD
+=======
+-- Community comments: clear comments before loading demo data.
+DELETE FROM comments;
+>>>>>>> origin/GreensideSoftReset
 DELETE FROM notifications;
 DELETE FROM payments;
 DELETE FROM expenses;

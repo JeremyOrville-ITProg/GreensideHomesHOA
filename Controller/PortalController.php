@@ -49,6 +49,11 @@ final class PortalController
             redirect_to('index.php?action=login');
         }
 
+        // Community comments: route comment submissions to the JSON endpoint.
+        if ($action === 'comment' && $method === 'POST') {
+            $this->addComment();
+            return;
+        }
         if ($action === 'reaction' && $method === 'POST') {
             $this->toggleReaction();
             return;
@@ -104,6 +109,8 @@ final class PortalController
 
         $posts = $this->portal->posts();
         $postIds = array_map(static fn(array $post): int => (int) $post['id'], $posts);
+        // Community comments: load the comment threads for the visible posts.
+        $commentsByPost = $this->portal->commentsForPosts($postIds);
         $reactedPostIds = $this->portal->reactedPostIds((int) $user['id'], $postIds);
         $userReactions = $this->portal->userReactions((int) $user['id'], $postIds);
         $fees = $this->portal->feesForResident((int) $user['id']);
@@ -145,6 +152,46 @@ final class PortalController
                 }
                 $this->portal->createPost($userId, $title, $body, $category);
                 flash('success', 'Your post was shared with the community.');
+                redirect_to('index.php?page=home');
+
+            // Validate post changes and let only the author or an admin update it.
+            case 'edit-post':
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                $title = trim((string) ($_POST['title'] ?? ''));
+                $body = trim((string) ($_POST['body'] ?? ''));
+                $category = (string) ($_POST['category'] ?? '');
+                if (!$postId || $title === '' || mb_strlen($title) > 200
+                    || $body === '' || mb_strlen($body) > 10000
+                    || !in_array($category, ['concern', 'question', 'suggestion'], true)) {
+                    flash('error', 'Enter a post title and message and choose a valid category.');
+                    redirect_to('index.php?page=home');
+                }
+                if (!$this->portal->updatePost(
+                    $postId,
+                    $userId,
+                    $user['role'] === 'admin',
+                    $title,
+                    $body,
+                    $category
+                )) {
+                    flash('error', 'That post is unavailable or you do not have permission to edit it.');
+                    redirect_to('index.php?page=home');
+                }
+                flash('success', 'Your post was updated.');
+                redirect_to('index.php?page=home');
+
+            // Archive without deleting, restricted to the author or an admin.
+            case 'archive-post':
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$postId) {
+                    flash('error', 'Choose a valid post to archive.');
+                    redirect_to('index.php?page=home');
+                }
+                if (!$this->portal->archivePost($postId, $userId, $user['role'] === 'admin')) {
+                    flash('error', 'That post is unavailable or you do not have permission to archive it.');
+                    redirect_to('index.php?page=home');
+                }
+                flash('success', 'The post was archived, not deleted.');
                 redirect_to('index.php?page=home');
 
             case 'create-announcement':
@@ -318,6 +365,25 @@ final class PortalController
         http_response_code(404);
         echo 'Not found.';
         exit;
+    }
+
+    // Community comments: validate and create a resident comment.
+    private function addComment(): never
+    {
+        verify_csrf();
+        $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+        $body = trim((string) ($_POST['body'] ?? ''));
+        if (!$postId || $body === '' || mb_strlen($body) > 2000) {
+            json_response(['error' => 'Enter a comment of up to 2,000 characters.'], 422);
+        }
+        $commentId = $this->portal->addComment($postId, (int) current_user()['id'], $body);
+        json_response([
+            'success' => true,
+            'id' => $commentId,
+            'body' => $body,
+            'full_name' => current_user()['full_name'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ], 201);
     }
 
     private function toggleReaction(): never
