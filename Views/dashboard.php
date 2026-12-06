@@ -270,12 +270,9 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                                             <button class="post-action like-button <?= $isUpvoted ? 'liked' : '' ?>" type="button" data-reaction="upvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isUpvoted ? 'true' : 'false' ?>" aria-label="Upvote">
                                                 <span aria-hidden="true">↑</span> <span class="like-count"><?= $upvotes ?></span>
                                             </button>
-<<<<<<< HEAD
-=======
                                             <button class="post-action" type="button" data-comment aria-expanded="false" aria-controls="comments-<?= $postId ?>">
                                                 <span aria-hidden="true">▢</span> <span class="comment-count"><?= (int) ($post['comment_count'] ?? 0) ?></span>
                                             </button>
->>>>>>> origin/GreensideSoftReset
                                             <button class="post-action dislike-button <?= $isDownvoted ? 'disliked' : '' ?>" type="button" data-reaction="downvote" data-post-id="<?= $postId ?>" aria-pressed="<?= $isDownvoted ? 'true' : 'false' ?>" aria-label="Downvote">
                                                 <span aria-hidden="true">↓</span> <span class="dislike-count"><?= $downvotes ?></span>
                                             </button>
@@ -477,6 +474,6 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
         </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="Assets/script.js" defer></script>
+    <script src="Assets/script.js?v=<?= (int) filemtime(__DIR__ . '/../Assets/script.js') ?>" defer></script>
 </body>
 </html>

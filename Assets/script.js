@@ -82,14 +82,16 @@
         });
     });
 
-    // Community comments: expand or collapse a post's comment thread.
-    document.querySelectorAll('[data-comment]').forEach((button) => {
-        button.addEventListener('click', () => {
-            const thread = document.getElementById(button.getAttribute('aria-controls'));
-            if (!thread) return;
-            const expanded = button.getAttribute('aria-expanded') !== 'true';
-            button.setAttribute('aria-expanded', String(expanded));
-            thread.classList.toggle('hidden', !expanded);
+    // Keep only one post's comment thread open at a time.
+    document.getElementById('post-list')?.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-comment]');
+        if (!button) return;
+        const expanded = button.getAttribute('aria-expanded') !== 'true';
+        document.querySelectorAll('#post-list [data-comment]').forEach((otherButton) => {
+            const isOpen = otherButton === button && expanded;
+            otherButton.setAttribute('aria-expanded', String(isOpen));
+            const thread = document.getElementById(otherButton.getAttribute('aria-controls'));
+            thread?.classList.toggle('hidden', !isOpen);
         });
     });
 
