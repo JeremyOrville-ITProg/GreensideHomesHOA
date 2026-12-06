@@ -1,6 +1,7 @@
 <?php
 $isRegister = $page === 'register';
 $title = $isRegister ? 'Create a resident account' : 'Sign in to your account';
+$propertyLotsByBlock = property_lots_by_block();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -55,8 +56,23 @@ $title = $isRegister ? 'Create a resident account' : 'Sign in to your account';
                 <?php if ($isRegister): ?>
                     <label for="phone">Phone <span>(optional)</span></label>
                     <input id="phone" name="phone" type="tel" maxlength="32" autocomplete="tel" placeholder="Your phone number">
-                    <label for="house-no">House, block and lot</label>
-                    <input id="house-no" name="house_no" type="text" maxlength="100" autocomplete="street-address" placeholder="e.g. Block 4, Lot 12" required>
+                    <div class="auth-form-address-row">
+                        <div class="auth-form-address-field">
+                            <label for="block-no">Block</label>
+                            <select id="block-no" name="block_no" required data-lots="<?= e(json_encode($propertyLotsByBlock, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>">
+                                <option value="">Select a block</option>
+                                <?php foreach ($propertyLotsByBlock as $blockNo => $lotNumbers): ?>
+                                    <option value="<?= (int) $blockNo ?>">Block <?= (int) $blockNo ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="auth-form-address-field">
+                            <label for="lot-no">Lot</label>
+                            <select id="lot-no" name="lot_no" required disabled>
+                                <option value="">Select a block first</option>
+                            </select>
+                        </div>
+                    </div>
                 <?php endif; ?>
                 <label for="password">Password</label>
                 <input id="password" name="password" type="password" minlength="<?= $isRegister ? '10' : '1' ?>" maxlength="200" autocomplete="<?= $isRegister ? 'new-password' : 'current-password' ?>" placeholder="<?= $isRegister ? 'At least 10 characters' : 'Enter your password' ?>" required>
@@ -72,5 +88,22 @@ $title = $isRegister ? 'Create a resident account' : 'Sign in to your account';
             <p class="auth-copyright">Greenside Homes Homeowners Association</p>
         </section>
     </main>
+    <?php if ($isRegister): ?>
+        <script>
+            (() => {
+                const blockSelect = document.getElementById('block-no');
+                const lotSelect = document.getElementById('lot-no');
+                if (!blockSelect || !lotSelect) return;
+
+                const lotsByBlock = JSON.parse(blockSelect.dataset.lots);
+                blockSelect.addEventListener('change', () => {
+                    const lots = lotsByBlock[blockSelect.value] || [];
+                    lotSelect.replaceChildren(new Option('Select a lot', ''));
+                    lots.forEach((lot) => lotSelect.add(new Option(`Lot ${lot}`, String(lot))));
+                    lotSelect.disabled = lots.length === 0;
+                });
+            })();
+        </script>
+    <?php endif; ?>
 </body>
 </html>

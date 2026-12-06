@@ -48,14 +48,16 @@ final class AuthController
         $fullName = trim((string) ($_POST['full_name'] ?? ''));
         $email = trim((string) ($_POST['email'] ?? ''));
         $phone = trim((string) ($_POST['phone'] ?? ''));
-        $houseNo = trim((string) ($_POST['house_no'] ?? ''));
+        $blockNo = trim((string) ($_POST['block_no'] ?? ''));
+        $lotNo = trim((string) ($_POST['lot_no'] ?? ''));
+        $houseNo = $this->formatHouseNo($blockNo, $lotNo);
         $password = (string) ($_POST['password'] ?? '');
 
         if ($fullName === '' || mb_strlen($fullName) > 150
             || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254
-            || mb_strlen($phone) > 32 || $houseNo === '' || mb_strlen($houseNo) > 100
+            || mb_strlen($phone) > 32 || $houseNo === null
             || strlen($password) < 10 || strlen($password) > 200) {
-            flash('error', 'Please complete each field. Passwords must be at least 10 characters.');
+            flash('error', 'Please complete each field and select a valid Block and Lot. Passwords must be at least 10 characters.');
             redirect_to('index.php?action=register');
         }
         if ($this->users->findByEmail($email) !== null) {
@@ -74,6 +76,26 @@ final class AuthController
         }
         flash('success', 'Registration submitted. You can sign in once an HOA administrator approves your account.');
         redirect_to('index.php?action=login');
+    }
+
+    private function formatHouseNo(string $blockNo, string $lotNo): ?string
+    {
+        if (!preg_match('/^[1-9]\d*\z/', $blockNo)
+            || !preg_match('/^[1-9]\d*\z/', $lotNo)) {
+            return null;
+        }
+
+        $blockNumber = (int) $blockNo;
+        $lotNumber = (int) $lotNo;
+        $availableLots = property_lots_by_block()[$blockNumber] ?? [];
+
+        if (!in_array($lotNumber, $availableLots, true)
+            || $blockNo !== (string) $blockNumber
+            || $lotNo !== (string) $lotNumber) {
+            return null;
+        }
+
+        return sprintf('Block %d, Lot %d', $blockNumber, $lotNumber);
     }
 
     public function logout(): never

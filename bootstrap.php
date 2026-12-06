@@ -22,6 +22,37 @@ function e(mixed $value): string
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+function property_lots_by_block(): array
+{
+    $blockLotCounts = [
+        1 => 44,
+        2 => 68,
+        3 => 6,
+        4 => 12,
+        5 => 12,
+        6 => 12,
+        7 => 12,
+        8 => 12,
+        9 => 12,
+        10 => 12,
+        11 => 12,
+        12 => 12,
+        13 => 12,
+        15 => 10,
+        16 => 10,
+        17 => 10,
+        18 => 11,
+        19 => 11,
+    ];
+    $lotsByBlock = [];
+    foreach ($blockLotCounts as $blockNo => $lotCount) {
+        $lotsByBlock[$blockNo] = range(1, $lotCount);
+    }
+    $lotsByBlock[1] = array_values(array_diff($lotsByBlock[1], [7]));
+
+    return $lotsByBlock;
+}
+
 function csrf_token(): string
 {
     if (!isset($_SESSION['csrf_token'])) {
