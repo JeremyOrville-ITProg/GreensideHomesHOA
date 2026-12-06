@@ -8,6 +8,7 @@ $user = array_merge([
     'email' => '',
     'house_no' => '',
     'role' => 'resident',
+    'occupancy_type' => 'homeowner',
 ], $user);
 if (!isset($page) || !is_string($page)) {
     $page = 'home';
@@ -104,6 +105,9 @@ $activePageTitle = [
 $userFullName = trim((string) ($user['full_name'] ?? ''));
 $userFirstName = $userFullName !== '' ? (preg_split('/\s+/', $userFullName)[0] ?? '') : '';
 $userName = $userFirstName !== '' ? $userFirstName : 'User';
+$accountTypeLabel = $user['role'] === 'admin'
+    ? 'Administrator'
+    : ucfirst($user['occupancy_type'] ?? 'homeowner');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -385,13 +389,13 @@ $userName = $userFirstName !== '' ? $userFirstName : 'User';
                 <div class="profile-layout">
                     <section class="profile-card"><div class="profile-cover"></div>
                         <div class="profile-details"><span class="avatar avatar-profile"><?= e($initials($user['full_name'])) ?></span>
-                            <div><h2><?= e($user['full_name']) ?></h2><p><?= e($user['house_no'] ?: 'House details not provided') ?></p><span class="verified-label"><span class="status-dot"></span> Approved <?= e(ucfirst($user['role'])) ?></span></div>
+                            <div><h2><?= e($user['full_name']) ?></h2><p><?= e($user['house_no'] ?: 'House details not provided') ?></p><span class="verified-label"><span class="status-dot"></span> Approved <?= e($accountTypeLabel) ?></span></div>
                         </div>
                     </section>
                     <section class="aside-card account-menu"><h2>Account details</h2>
                         <div class="account-info-row"><strong>Email</strong><span><?= e($user['email']) ?></span></div>
                         <div class="account-info-row"><strong>House / block / lot</strong><span><?= e($user['house_no'] ?: 'Not provided') ?></span></div>
-                        <div class="account-info-row"><strong>Account type</strong><span><?= e(ucfirst($user['role'])) ?></span></div>
+                        <div class="account-info-row"><strong>Account type</strong><span><?= e($accountTypeLabel) ?></span></div>
                         <?php if ($user['role'] === 'admin'): ?>
                             <button class="profile-admin-link" type="button" data-page="admin">
                                 <span class="menu-icon" aria-hidden="true">⚙</span>

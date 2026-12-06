@@ -53,6 +53,54 @@ function property_lots_by_block(): array
     return $lotsByBlock;
 }
 
+function store_private_upload(array $file, string $folder, bool $required): ?string
+{
+    if (!preg_match('/^[a-z0-9-]+$/', $folder)) {
+        throw new LogicException('Invalid upload storage folder.');
+    }
+    if (!isset($file['error']) || $file['error'] === UPLOAD_ERR_NO_FILE) {
+        if ($required) {
+            throw new DomainException('Choose a file to upload.');
+        }
+        return null;
+    }
+    if ($file['error'] !== UPLOAD_ERR_OK || !isset($file['tmp_name'])
+        || !is_string($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
+        throw new DomainException('The file upload failed. Please choose the file again.');
+    }
+    if (!isset($file['size']) || !is_numeric($file['size']) || $file['size'] > 5 * 1024 * 1024) {
+        throw new DomainException('Files must be 5 MB or smaller.');
+    }
+
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+    $extensions = [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'application/pdf' => 'pdf',
+    ];
+    if (!is_string($mime) || !isset($extensions[$mime])) {
+        throw new DomainException('Upload a JPG, PNG, WebP, or PDF file.');
+    }
+    if (str_starts_with($mime, 'image/')) {
+        $image = getimagesize($file['tmp_name']);
+        if ($image === false || $image['mime'] !== $mime) {
+            throw new DomainException('The uploaded image is invalid.');
+        }
+    }
+
+    $directory = __DIR__ . '/storage/' . $folder;
+    if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
+        throw new RuntimeException('Unable to prepare private file storage.');
+    }
+    $fileName = bin2hex(random_bytes(24)) . '.' . $extensions[$mime];
+    if (!move_uploaded_file($file['tmp_name'], $directory . DIRECTORY_SEPARATOR . $fileName)) {
+        throw new RuntimeException('Unable to save the uploaded file.');
+    }
+
+    return $folder . '/' . $fileName;
+}
+
 function csrf_token(): string
 {
     if (!isset($_SESSION['csrf_token'])) {

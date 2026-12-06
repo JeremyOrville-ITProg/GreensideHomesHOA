@@ -37,6 +37,7 @@ final class AuthController
             'email' => $user['email'],
             'house_no' => $user['house_no'],
             'role' => $user['role'],
+            'occupancy_type' => $user['occupancy_type'],
         ];
         csrf_token();
         redirect_to('index.php');
@@ -48,6 +49,7 @@ final class AuthController
         $fullName = trim((string) ($_POST['full_name'] ?? ''));
         $email = trim((string) ($_POST['email'] ?? ''));
         $phone = trim((string) ($_POST['phone'] ?? ''));
+        $occupancyType = (string) ($_POST['occupancy_type'] ?? '');
         $blockNo = trim((string) ($_POST['block_no'] ?? ''));
         $lotNo = trim((string) ($_POST['lot_no'] ?? ''));
         $houseNo = $this->formatHouseNo($blockNo, $lotNo);
@@ -56,8 +58,9 @@ final class AuthController
         if ($fullName === '' || mb_strlen($fullName) > 150
             || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254
             || mb_strlen($phone) > 32 || $houseNo === null
+            || !in_array($occupancyType, ['homeowner', 'tenant'], true)
             || strlen($password) < 10 || strlen($password) > 200) {
-            flash('error', 'Please complete each field and select a valid Block and Lot. Passwords must be at least 10 characters.');
+            flash('error', 'Please complete each field, select an account type and a valid Block and Lot. Passwords must be at least 10 characters.');
             redirect_to('index.php?action=register');
         }
         if ($this->users->findByEmail($email) !== null) {
@@ -65,14 +68,52 @@ final class AuthController
             redirect_to('index.php?action=register');
         }
 
-        try {
-            $this->users->createResident($fullName, $email, $password, $phone, $houseNo);
-        } catch (PDOException $exception) {
-            if ($exception->getCode() !== '23000') {
-                throw $exception;
+        $ownershipProof = null;
+        $ownershipProofName = null;
+        if ($occupancyType === 'homeowner') {
+            try {
+                $uploadedName = $_FILES['ownership_proof']['name'] ?? '';
+                if (!is_string($uploadedName) || !mb_check_encoding($uploadedName, 'UTF-8')) {
+                    $uploadedName = 'ownership-proof';
+                }
+                $ownershipProofName = basename(str_replace('\\', '/', $uploadedName));
+                $ownershipProofName = preg_replace('/[\x00-\x1F\x7F]/', '', $ownershipProofName) ?? '';
+                $ownershipProofName = mb_substr(trim($ownershipProofName), 0, 255);
+                if ($ownershipProofName === '') {
+                    $ownershipProofName = 'ownership-proof';
+                }
+                $ownershipProof = store_private_upload(
+                    $_FILES['ownership_proof'] ?? [],
+                    'ownership-proofs',
+                    true
+                );
+            } catch (DomainException $exception) {
+                flash('error', $exception->getMessage());
+                redirect_to('index.php?action=register');
             }
-            flash('error', 'An account already uses that email address.');
-            redirect_to('index.php?action=register');
+        }
+
+        try {
+            $this->users->createResident(
+                $fullName,
+                $email,
+                $password,
+                $phone,
+                $houseNo,
+                $occupancyType,
+                $ownershipProof,
+                $ownershipProofName
+            );
+        } catch (PDOException $exception) {
+            $this->removeRegistrationProof($ownershipProof);
+            if (($exception->errorInfo[0] ?? null) === '23000') {
+                flash('error', 'An account already uses that email address.');
+                redirect_to('index.php?action=register');
+            }
+            throw $exception;
+        } catch (Throwable $exception) {
+            $this->removeRegistrationProof($ownershipProof);
+            throw $exception;
         }
         flash('success', 'Registration submitted. You can sign in once an HOA administrator approves your account.');
         redirect_to('index.php?action=login');
@@ -96,6 +137,26 @@ final class AuthController
         }
 
         return sprintf('Block %d, Lot %d', $blockNumber, $lotNumber);
+    }
+
+    private function removeRegistrationProof(?string $relativePath): void
+    {
+        if ($relativePath === null) {
+            return;
+        }
+
+        $storage = realpath(__DIR__ . '/../storage');
+        $path = realpath(__DIR__ . '/../storage/' . $relativePath);
+        if ($path === false) {
+            return;
+        }
+        if ($storage === false || !str_starts_with($path, $storage . DIRECTORY_SEPARATOR)
+            || !is_file($path)) {
+            throw new RuntimeException('Unable to safely remove the ownership proof.');
+        }
+        if (!unlink($path)) {
+            throw new RuntimeException('Unable to remove the ownership proof after registration failed.');
+        }
     }
 
     public function logout(): never

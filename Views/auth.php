@@ -45,7 +45,7 @@ $propertyLotsByBlock = property_lots_by_block();
                 <div class="notice notice-<?= e($flashMessage['type']) ?>" role="status"><?= e($flashMessage['message']) ?></div>
             <?php endif; ?>
 
-            <form class="auth-form" method="post" action="index.php?action=<?= $isRegister ? 'register' : 'login' ?>">
+            <form class="auth-form" method="post" action="index.php?action=<?= $isRegister ? 'register' : 'login' ?>"<?= $isRegister ? ' enctype="multipart/form-data"' : '' ?>>
                 <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
                 <?php if ($isRegister): ?>
                     <label for="full-name">Full name</label>
@@ -54,8 +54,19 @@ $propertyLotsByBlock = property_lots_by_block();
                 <label for="email">Email address</label>
                 <input id="email" name="email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
                 <?php if ($isRegister): ?>
+                    <label for="occupancy-type">Account type</label>
+                    <select id="occupancy-type" name="occupancy_type" required>
+                        <option value="">Select homeowner or tenant</option>
+                        <option value="homeowner">Homeowner</option>
+                        <option value="tenant">Tenant</option>
+                    </select>
                     <label for="phone">Phone <span>(optional)</span></label>
                     <input id="phone" name="phone" type="tel" maxlength="32" autocomplete="tel" placeholder="Your phone number">
+                    <div class="auth-form-address-field hidden" id="ownership-proof-section">
+                        <label for="ownership-proof">Proof of ownership (required)</label>
+                        <input id="ownership-proof" name="ownership_proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf">
+                        <p class="auth-field-hint">JPG, PNG, WebP, or PDF · Up to 5 MB. Only HOA administrators can review this file.</p>
+                    </div>
                     <div class="auth-form-address-row">
                         <div class="auth-form-address-field">
                             <label for="block-no">Block</label>
@@ -91,17 +102,28 @@ $propertyLotsByBlock = property_lots_by_block();
     <?php if ($isRegister): ?>
         <script>
             (() => {
+                const occupancyType = document.getElementById('occupancy-type');
+                const proofSection = document.getElementById('ownership-proof-section');
+                const proofInput = document.getElementById('ownership-proof');
                 const blockSelect = document.getElementById('block-no');
                 const lotSelect = document.getElementById('lot-no');
-                if (!blockSelect || !lotSelect) return;
+                if (!occupancyType || !proofSection || !proofInput || !blockSelect || !lotSelect) return;
 
                 const lotsByBlock = JSON.parse(blockSelect.dataset.lots);
+                const updateOwnershipProof = () => {
+                    const isHomeowner = occupancyType.value === 'homeowner';
+                    proofSection.classList.toggle('hidden', !isHomeowner);
+                    proofInput.required = isHomeowner;
+                    if (!isHomeowner) proofInput.value = '';
+                };
+                occupancyType.addEventListener('change', updateOwnershipProof);
                 blockSelect.addEventListener('change', () => {
                     const lots = lotsByBlock[blockSelect.value] || [];
                     lotSelect.replaceChildren(new Option('Select a lot', ''));
                     lots.forEach((lot) => lotSelect.add(new Option(`Lot ${lot}`, String(lot))));
                     lotSelect.disabled = lots.length === 0;
                 });
+                updateOwnershipProof();
             })();
         </script>
     <?php endif; ?>

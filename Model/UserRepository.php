@@ -10,7 +10,8 @@ final class UserRepository
     public function findByEmail(string $email): ?array
     {
         $statement = $this->db->prepare(
-            'SELECT id, full_name, email, password_hash, phone, house_no, role, status
+            'SELECT id, full_name, email, password_hash, phone, house_no, role,
+                    occupancy_type, status
              FROM users WHERE email = :email LIMIT 1'
         );
         $statement->execute(['email' => mb_strtolower(trim($email))]);
@@ -22,7 +23,8 @@ final class UserRepository
     public function findById(int $id): ?array
     {
         $statement = $this->db->prepare(
-            'SELECT id, full_name, email, phone, house_no, role, status, created_at
+            'SELECT id, full_name, email, phone, house_no, role, occupancy_type,
+                    status, created_at
              FROM users WHERE id = :id LIMIT 1'
         );
         $statement->execute(['id' => $id]);
@@ -36,11 +38,23 @@ final class UserRepository
         string $email,
         string $password,
         string $phone,
-        string $houseNo
+        string $houseNo,
+        string $occupancyType,
+        ?string $ownershipProof,
+        ?string $ownershipProofName
     ): int {
+        if (!in_array($occupancyType, ['homeowner', 'tenant'], true)) {
+            throw new InvalidArgumentException('Invalid account type.');
+        }
+
         $statement = $this->db->prepare(
-            "INSERT INTO users (full_name, email, password_hash, phone, house_no, role, status)
-             VALUES (:full_name, :email, :password_hash, :phone, :house_no, 'resident', 'pending')"
+            "INSERT INTO users (
+                full_name, email, password_hash, phone, house_no, role,
+                occupancy_type, ownership_proof, ownership_proof_name, status
+             ) VALUES (
+                :full_name, :email, :password_hash, :phone, :house_no, 'resident',
+                :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
+             )"
         );
         $statement->execute([
             'full_name' => trim($fullName),
@@ -48,6 +62,9 @@ final class UserRepository
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             'phone' => trim($phone) !== '' ? trim($phone) : null,
             'house_no' => trim($houseNo),
+            'occupancy_type' => $occupancyType,
+            'ownership_proof' => $ownershipProof,
+            'ownership_proof_name' => $ownershipProofName,
         ]);
 
         return (int) $this->db->lastInsertId();
@@ -57,10 +74,51 @@ final class UserRepository
     public function pendingResidents(): array
     {
         return $this->db->query(
-            "SELECT id, full_name, email, house_no, created_at
+            "SELECT id, full_name, email, house_no, occupancy_type, ownership_proof, created_at
              FROM users WHERE status = 'pending' AND role = 'resident'
              ORDER BY created_at ASC"
         )->fetchAll();
+    }
+
+    public function pendingHomeownerProof(int $userId): ?array
+    {
+        $statement = $this->db->prepare(
+            "SELECT ownership_proof, ownership_proof_name FROM users
+             WHERE id = :id AND role = 'resident'
+               AND occupancy_type = 'homeowner' AND status = 'pending'"
+        );
+        $statement->execute(['id' => $userId]);
+        $proof = $statement->fetch();
+
+        return is_array($proof) && is_string($proof['ownership_proof'])
+            && $proof['ownership_proof'] !== ''
+            ? $proof
+            : null;
+    }
+
+    public function reviewedHomeownerProofs(): array
+    {
+        return $this->db->query(
+            "SELECT id, ownership_proof FROM users
+             WHERE role = 'resident' AND occupancy_type = 'homeowner'
+               AND status IN ('approved', 'rejected')
+               AND ownership_proof IS NOT NULL AND ownership_proof <> ''"
+        )->fetchAll();
+    }
+
+    public function clearReviewedOwnershipProof(int $userId, string $relativePath): void
+    {
+        $statement = $this->db->prepare(
+            "UPDATE users
+             SET ownership_proof = NULL, ownership_proof_name = NULL
+             WHERE id = :id AND role = 'resident'
+               AND status IN ('approved', 'rejected')
+               AND ownership_proof = :ownership_proof"
+        );
+        $statement->execute([
+            'id' => $userId,
+            'ownership_proof' => $relativePath,
+        ]);
     }
 
     public function approvedResidents(): int

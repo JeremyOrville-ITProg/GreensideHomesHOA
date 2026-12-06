@@ -8,7 +8,9 @@ only shows a note because browsers do not execute PHP from `file://`.
 
 1. Start **MySQL** in the XAMPP Control Panel. Apache is not needed.
 2. Import `Model/schema.sql` into MySQL if you have not already imported it.
-   The script creates the `greenside_hoa` database and its tables.
+   The script creates the `greenside_hoa` database and its tables. When the
+   app connects to an existing database, it adds any missing registration
+   columns automatically; existing accounts default to homeowner.
 3. Double-click `start_portal.bat`. It starts PHP's built-in development
    server and opens the portal at `http://127.0.0.1:8080/`. Keep its console
    window open for as long as you want the portal available; press Ctrl+C in

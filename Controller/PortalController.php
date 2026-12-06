@@ -66,6 +66,10 @@ final class PortalController
             $this->showReceipt();
             return;
         }
+        if ($action === 'ownership-proof' && $method === 'GET') {
+            $this->showOwnershipProof();
+            return;
+        }
         if ($method === 'POST') {
             $this->handlePortalPost($action);
             return;
@@ -98,7 +102,15 @@ final class PortalController
         $_SESSION['user']['email'] = $freshUser['email'];
         $_SESSION['user']['house_no'] = $freshUser['house_no'];
         $_SESSION['user']['role'] = $freshUser['role'];
+        $_SESSION['user']['occupancy_type'] = $freshUser['occupancy_type'];
         $user = $_SESSION['user'];
+
+        if ($user['role'] === 'admin' && !$this->cleanupReviewedOwnershipProofs()) {
+            flash(
+                'error',
+                'A reviewed ownership proof could not be deleted yet. Cleanup will retry on your next visit.'
+            );
+        }
 
         $page = (string) ($_GET['page'] ?? 'home');
         $allowedPages = ['home', 'bills', 'alerts', 'profile', 'create', 'admin'];
@@ -221,7 +233,7 @@ final class PortalController
                     flash('error', 'Enter a valid payment method and reference number.');
                     redirect_to('index.php?page=bills');
                 }
-                $proofPath = $this->storeUpload($_FILES['proof_image'] ?? [], 'proofs', true);
+                $proofPath = store_private_upload($_FILES['proof_image'] ?? [], 'proofs', true);
                 try {
                     $this->portal->submitPayment($userId, $feeId, $method, $reference, $proofPath);
                 } catch (Throwable $exception) {
@@ -300,7 +312,7 @@ final class PortalController
                     flash('error', 'Enter an expense description, valid amount, category, and date.');
                     redirect_to('index.php?page=admin');
                 }
-                $receiptPath = $this->storeUpload($_FILES['receipt_image'] ?? [], 'expenses', false);
+                $receiptPath = store_private_upload($_FILES['receipt_image'] ?? [], 'expenses', false);
                 try {
                     $this->portal->createExpense(
                         $userId,
@@ -451,22 +463,33 @@ final class PortalController
         exit;
     }
 
-    private function storeUpload(array $file, string $folder, bool $required): ?string
+    private function showOwnershipProof(): never
     {
-        if (!isset($file['error']) || $file['error'] === UPLOAD_ERR_NO_FILE) {
-            if ($required) {
-                throw new DomainException('Choose a file to upload.');
-            }
-            return null;
-        }
-        if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
-            throw new DomainException('The file upload failed. Please choose the file again.');
-        }
-        if ($file['size'] > 5 * 1024 * 1024) {
-            throw new DomainException('Files must be 5 MB or smaller.');
+        $user = current_user();
+        if ($user['role'] !== 'admin') {
+            http_response_code(403);
+            exit('You do not have permission to view ownership proofs.');
         }
 
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+        $userId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        $proof = $userId
+            ? $this->users->pendingHomeownerProof((int) $userId)
+            : null;
+        if ($proof === null) {
+            http_response_code(404);
+            exit('Ownership proof not found.');
+        }
+
+        $storage = realpath(__DIR__ . '/../storage');
+        $path = realpath(__DIR__ . '/../storage/' . $proof['ownership_proof']);
+        if ($path === false || $storage === false
+            || !str_starts_with($path, $storage . DIRECTORY_SEPARATOR)
+            || !is_file($path)) {
+            http_response_code(404);
+            exit('Ownership proof not found.');
+        }
+
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($path);
         $extensions = [
             'image/jpeg' => 'jpg',
             'image/png' => 'png',
@@ -474,26 +497,84 @@ final class PortalController
             'application/pdf' => 'pdf',
         ];
         if (!is_string($mime) || !isset($extensions[$mime])) {
-            throw new DomainException('Upload a JPG, PNG, WebP, or PDF file.');
+            http_response_code(415);
+            exit('Unsupported ownership proof type.');
         }
-        if (str_starts_with($mime, 'image/')) {
-            $image = getimagesize($file['tmp_name']);
-            if ($image === false || $image['mime'] !== $mime) {
-                throw new DomainException('The uploaded image is invalid.');
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . (string) filesize($path));
+        $downloadName = $proof['ownership_proof_name'];
+        if (!is_string($downloadName) || $downloadName === '') {
+            $downloadName = 'ownership-proof.' . $extensions[$mime];
+        }
+        $downloadName = basename(str_replace('\\', '/', $downloadName));
+        $downloadName = preg_replace('/[\x00-\x1F\x7F]/', '', $downloadName) ?? '';
+        if ($downloadName === '') {
+            $downloadName = 'ownership-proof.' . $extensions[$mime];
+        }
+        $asciiDownloadName = preg_replace('/[^A-Za-z0-9._-]/', '', $downloadName) ?? '';
+        if ($asciiDownloadName === '') {
+            $asciiDownloadName = 'ownership-proof.' . $extensions[$mime];
+        }
+        header(
+            'Content-Disposition: inline; filename="' . $asciiDownloadName
+            . '"; filename*=UTF-8\'\'' . rawurlencode($downloadName)
+        );
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        readfile($path);
+        exit;
+    }
+
+    private function deleteOwnershipProof(string $relativePath): void
+    {
+        if (!preg_match('#\Aownership-proofs/[a-f0-9]{48}\.(?:jpg|png|webp|pdf)\z#D', $relativePath)) {
+            throw new DomainException('The ownership proof path is invalid.');
+        }
+
+        $storage = realpath(__DIR__ . '/../storage');
+        $directoryPath = __DIR__ . '/../storage/ownership-proofs';
+        $directory = realpath($directoryPath);
+        if ($storage === false) {
+            throw new DomainException('The ownership proof storage directory is unavailable.');
+        }
+        if ($directory === false) {
+            if (!file_exists($directoryPath)) {
+                return;
+            }
+            throw new DomainException('The ownership proof storage directory is unavailable.');
+        }
+        if (dirname($directory) !== $storage) {
+            throw new DomainException('The ownership proof storage directory is invalid.');
+        }
+
+        $fileName = substr($relativePath, strlen('ownership-proofs/'));
+        $path = $directory . DIRECTORY_SEPARATOR . $fileName;
+        if (is_link($path)) {
+            throw new DomainException('The ownership proof file path is invalid.');
+        }
+        if (!file_exists($path)) {
+            return;
+        }
+        if (!is_file($path) || !unlink($path)) {
+            throw new DomainException('The ownership proof file could not be deleted.');
+        }
+    }
+
+    private function cleanupReviewedOwnershipProofs(): bool
+    {
+        $allDeleted = true;
+        foreach ($this->users->reviewedHomeownerProofs() as $proof) {
+            try {
+                $relativePath = $proof['ownership_proof'];
+                $this->deleteOwnershipProof($relativePath);
+                $this->users->clearReviewedOwnershipProof((int) $proof['id'], $relativePath);
+            } catch (DomainException $exception) {
+                error_log('Ownership proof cleanup failed: ' . $exception->getMessage());
+                $allDeleted = false;
             }
         }
 
-        $relativeDirectory = $folder;
-        $directory = __DIR__ . '/../storage/' . $relativeDirectory;
-        if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
-            throw new RuntimeException('Unable to prepare private file storage.');
-        }
-        $fileName = bin2hex(random_bytes(24)) . '.' . $extensions[$mime];
-        if (!move_uploaded_file($file['tmp_name'], $directory . DIRECTORY_SEPARATOR . $fileName)) {
-            throw new RuntimeException('Unable to save the uploaded file.');
-        }
-
-        return $relativeDirectory . '/' . $fileName;
+        return $allDeleted;
     }
 
     private function validatedAmount(mixed $value): ?string

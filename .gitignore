@@ -1,3 +1,4 @@
 .env
 .DS_Store
 /storage/proofs/
+/storage/ownership-proofs/

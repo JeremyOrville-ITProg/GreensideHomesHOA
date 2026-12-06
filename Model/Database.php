@@ -59,9 +59,38 @@ final class Database
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
 
+        self::ensureRegistrationColumns(self::$connection);
         self::ensurePayMongoColumns(self::$connection);
 
         return self::$connection;
+    }
+
+    private static function ensureRegistrationColumns(PDO $db): void
+    {
+        $column = $db->query("SHOW COLUMNS FROM users LIKE 'occupancy_type'")->fetch();
+        if ($column === false) {
+            $db->exec(
+                "ALTER TABLE users
+                 ADD COLUMN occupancy_type ENUM('homeowner', 'tenant')
+                 NOT NULL DEFAULT 'homeowner' AFTER role"
+            );
+        }
+
+        $column = $db->query("SHOW COLUMNS FROM users LIKE 'ownership_proof'")->fetch();
+        if ($column === false) {
+            $db->exec(
+                'ALTER TABLE users
+                 ADD COLUMN ownership_proof VARCHAR(512) NULL AFTER occupancy_type'
+            );
+        }
+
+        $column = $db->query("SHOW COLUMNS FROM users LIKE 'ownership_proof_name'")->fetch();
+        if ($column === false) {
+            $db->exec(
+                'ALTER TABLE users
+                 ADD COLUMN ownership_proof_name VARCHAR(255) NULL AFTER ownership_proof'
+            );
+        }
     }
 
     private static function ensurePayMongoColumns(PDO $db): void

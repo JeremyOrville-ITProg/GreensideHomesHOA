@@ -67,7 +67,9 @@ $approvedResidents ??= 0;
     <?php if ($pendingResidents !== []): ?>
         <section class="admin-card admin-list-card"><h2>Resident requests <span><?= count($pendingResidents) ?></span></h2>
             <?php foreach ($pendingResidents as $resident): ?><div class="admin-row">
-                <div><strong><?= e($resident['full_name']) ?></strong><small><?= e($resident['email']) ?> · <?= e($resident['house_no']) ?></small></div>
+                <div><strong><?= e($resident['full_name']) ?></strong><small><?= e($resident['email']) ?> · <?= e($resident['house_no']) ?> · <?= e(ucfirst($resident['occupancy_type'])) ?></small>
+                    <?php if ($resident['ownership_proof']): ?><a href="index.php?action=ownership-proof&amp;id=<?= (int) $resident['id'] ?>" target="_blank" rel="noopener">View ownership proof</a><?php endif; ?>
+                </div>
                 <form method="post" action="index.php?action=approve-resident"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="user_id" value="<?= (int) $resident['id'] ?>"><input type="hidden" name="status" value="approved"><button class="button button-primary" type="submit">Approve</button></form>
                 <form method="post" action="index.php?action=approve-resident"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="user_id" value="<?= (int) $resident['id'] ?>"><input type="hidden" name="status" value="rejected"><button class="button button-logout" type="submit">Reject</button></form>
             </div><?php endforeach; ?>

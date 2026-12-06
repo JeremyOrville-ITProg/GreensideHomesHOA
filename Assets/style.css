@@ -1124,6 +1124,9 @@ h1 span { color: #e5ab4e; font-size: .75em; }
 .auth-form input::placeholder {
   color: #a1aaa4;
 }
+.auth-form input[type="file"] {
+  padding: 8px;
+}
 .auth-form input:focus,
 .auth-form select:focus {
   border-color: #69a982;
