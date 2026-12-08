@@ -149,7 +149,7 @@ $accountTypeLabel = $user['role'] === 'admin'
                     </button>
                     <nav class="admin-subnav <?= $page === 'admin' ? '' : 'hidden' ?>" id="admin-subnav" aria-label="HOA management sections" aria-hidden="<?= $page === 'admin' ? 'false' : 'true' ?>">
                         <?php foreach ($adminSectionLinks as $sectionKey => $sectionLabel): ?>
-                            <a class="<?= $page === 'admin' && $adminSection === $sectionKey ? 'active' : '' ?>" href="index.php?page=admin&amp;section=<?= e($sectionKey) ?>" <?= $page === 'admin' && $adminSection === $sectionKey ? 'aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a>
+                            <a class="<?= $page === 'admin' && ($adminSection ?? null) === $sectionKey ? 'active' : '' ?>" href="index.php?page=admin&amp;section=<?= e($sectionKey) ?>" <?= $page === 'admin' && ($adminSection ?? null) === $sectionKey ? 'aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a>
                         <?php endforeach; ?>
                     </nav>
                 </div>
