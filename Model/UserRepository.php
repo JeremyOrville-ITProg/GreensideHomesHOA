@@ -39,6 +39,7 @@ final class UserRepository
         string $password,
         string $phone,
         string $houseNo,
+        string $subdivisionLotId,
         string $occupancyType,
         ?string $ownershipProof,
         ?string $ownershipProofName
@@ -56,6 +57,27 @@ final class UserRepository
                 throw new RuntimeException('Could not reserve this lot right now. Please try again.');
             }
         }
+
+        $statement = $this->db->prepare(
+            "INSERT INTO users (
+                full_name, email, password_hash, phone, house_no, subdivision_lot_id, role,
+                occupancy_type, ownership_proof, ownership_proof_name, status
+             ) VALUES (
+                :full_name, :email, :password_hash, :phone, :house_no, :subdivision_lot_id, 'resident',
+                :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
+             )"
+        );
+        $statement->execute([
+            'full_name' => trim($fullName),
+            'email' => mb_strtolower(trim($email)),
+            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+            'phone' => trim($phone) !== '' ? trim($phone) : null,
+            'house_no' => trim($houseNo),
+            'subdivision_lot_id' => $subdivisionLotId,
+            'occupancy_type' => $occupancyType,
+            'ownership_proof' => $ownershipProof,
+            'ownership_proof_name' => $ownershipProofName,
+        ]);
 
         try {
             if ($occupancyType === 'homeowner' && $this->homeownerAddressTaken($houseNo)) {

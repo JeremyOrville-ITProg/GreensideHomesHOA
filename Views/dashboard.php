@@ -104,6 +104,14 @@ $activePageTitle = [
     'profile' => 'My profile',
     'admin' => 'HOA management',
 ][$page];
+$adminSectionLinks = [
+    'overview' => 'Overview',
+    'announcements' => 'Announcements',
+    'fees-payments' => 'Fees & payments',
+    'expenses' => 'Expenses',
+    'subdivision-map' => 'Subdivision map',
+    'resident-requests' => 'Resident requests',
+];
 
 $userFullName = trim((string) ($user['full_name'] ?? ''));
 $userFirstName = $userFullName !== '' ? (preg_split('/\s+/', $userFullName)[0] ?? '') : '';
@@ -134,12 +142,21 @@ $accountTypeLabel = $user['role'] === 'admin'
             <button class="nav-link <?= $page === 'home' ? 'active' : '' ?>" type="button" data-page="home" aria-label="Home">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg><span>Home</span>
             </button>
-            <button class="nav-link <?= $page === 'create' ? 'active' : '' ?>" type="button" data-page="create" aria-label="Create a post">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Create post</span>
-            </button>
             <button class="nav-link <?= $page === 'bills' ? 'active' : '' ?>" type="button" data-page="bills" aria-label="Bills">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span>Bills</span>
             </button>
+            <?php if ($user['role'] === 'admin'): ?>
+                <div class="admin-nav-group">
+                    <button class="nav-link <?= $page === 'admin' ? 'active' : '' ?>" type="button" data-page="admin" aria-label="HOA management" aria-controls="admin-subnav" aria-expanded="<?= $page === 'admin' ? 'true' : 'false' ?>">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8 4a8 8 0 0 0-.1-1.3l1.5-1.1-1.5-2.6-1.8.7a8 8 0 0 0-2.2-1.3L15.6 4h-3.1l-.3 2.4A8 8 0 0 0 10 7.7l-1.8-.7-1.5 2.6 1.5 1.1a8 8 0 0 0 0 2.6l-1.5 1.1 1.5 2.6 1.8-.7a8 8 0 0 0 2.2 1.3l.3 2.4h3.1l.3-2.4a8 8 0 0 0 2.2-1.3l1.8.7 1.5-2.6-1.5-1.1A8 8 0 0 0 20 12Z"/></svg><span>HOA management</span><span class="admin-nav-chevron" aria-hidden="true">⌄</span>
+                    </button>
+                    <nav class="admin-subnav <?= $page === 'admin' ? '' : 'hidden' ?>" id="admin-subnav" aria-label="HOA management sections" aria-hidden="<?= $page === 'admin' ? 'false' : 'true' ?>">
+                        <?php foreach ($adminSectionLinks as $sectionKey => $sectionLabel): ?>
+                            <a class="<?= $page === 'admin' && ($adminSection ?? null) === $sectionKey ? 'active' : '' ?>" href="index.php?page=admin&amp;section=<?= e($sectionKey) ?>" <?= $page === 'admin' && ($adminSection ?? null) === $sectionKey ? 'aria-current="page"' : '' ?>><?= e($sectionLabel) ?></a>
+                        <?php endforeach; ?>
+                    </nav>
+                </div>
+            <?php endif; ?>
         </nav>
         <div class="sidebar-bottom">
             <button class="resident-mini" type="button" data-page="profile">
@@ -182,25 +199,10 @@ $accountTypeLabel = $user['role'] === 'admin'
                     
                 
                 <div class="welcome-row">
-                    <div><h1 id="welcome-title">Welcome, <?= e($userName) ?></h1></div>
-                    <button class="button button-primary desktop-create" type="button" data-page="create"><span class="button-plus" aria-hidden="true">＋</span> Create a post</button>
+                    <div><h1 id="welcome-title">Welcome to the Community Board, <?= e($userName) ?></h1></div>
                 </div>
-                <div class="dashboard-grid">
+                <div class="community-board-layout">
                     <div class="feed-column">
-                        <div class="section-heading">
-                            <div><h2>Community board</h2></div>
-                            <details class="feed-filter-menu">
-                                <summary aria-label="Filter community posts. Current filter: Announcements." title="Filter announcements">...</summary>
-                                <div class="feed-filter-options" role="group" aria-label="Filter community posts">
-                                    <button class="feed-filter-option" type="button" data-feed-filter="all" data-feed-label="All posts" aria-pressed="false">All posts <span><?= count($posts) ?></span></button>
-                                    <button class="feed-filter-option selected" type="button" data-feed-filter="announcement" data-feed-label="Announcements" aria-pressed="true">Announcements <span><?= $categoryCounts['announcement'] ?></span></button>
-                                    <button class="feed-filter-option" type="button" data-feed-filter="concern" data-feed-label="Concerns" aria-pressed="false">Concerns <span><?= $categoryCounts['concern'] ?></span></button>
-                                    <button class="feed-filter-option" type="button" data-feed-filter="question" data-feed-label="Questions" aria-pressed="false">Questions <span><?= $categoryCounts['question'] ?></span></button>
-                                    <button class="feed-filter-option" type="button" data-feed-filter="suggestion" data-feed-label="Suggestions" aria-pressed="false">Suggestions <span><?= $categoryCounts['suggestion'] ?></span></button>
-                                </div>
-                            </details>
-                        </div>
-
                         <div class="post-list" id="post-list">
                             <!-- Community comments: prepare each post's comment thread. -->
                             <?php foreach ($posts as $post):
@@ -218,7 +220,9 @@ $accountTypeLabel = $user['role'] === 'admin'
                                 };
                             ?>
                                 <article class="post-card <?= $announcement ? 'pinned-post' : 'hidden' ?>" id="post-<?= (int) $post['id'] ?>"
-                                         data-category="<?= e($postCategory) ?>" data-announcement="<?= $announcement ? 'true' : 'false' ?>">
+                                         data-category="<?= e($postCategory) ?>" data-announcement="<?= $announcement ? 'true' : 'false' ?>"
+                                         tabindex="0" aria-haspopup="dialog" aria-label="<?= e('Open post details: ' . $post['title']) ?>">
+                                    <button class="post-card-close" type="button" data-post-close aria-label="Close post details" hidden>×</button>
                                     <?php if ($announcement): ?>
                                         <div class="pinned-ribbon"><svg viewBox="0 0 24 24" aria-hidden="true" class="pin-icon"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h.5a1.5 1.5 0 0 0 0-3h-7a1.5 1.5 0 0 0 0 3H9v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"></path></svg> <?= $post['is_pinned'] ? 'PINNED ANNOUNCEMENT' : 'COMMUNITY ANNOUNCEMENT' ?><span class="post-time"><?= e($relativeTime($post['created_at'])) ?></span></div>
                                     <?php endif; ?>
@@ -304,7 +308,23 @@ $accountTypeLabel = $user['role'] === 'admin'
                         <p class="empty-state <?= $posts === [] ? '' : 'hidden' ?>" id="empty-feed">No posts yet. Start a conversation with your neighbors.</p>
                         <p class="empty-state <?= $posts !== [] && $categoryCounts['announcement'] === 0 ? '' : 'hidden' ?>" id="filtered-empty-feed">No posts in this category yet.</p>
                     </div>
+                    <aside class="community-sidebar" aria-label="Community board tools">
+                        <button class="button button-primary community-create-post" type="button" data-page="create">Create post</button>
+                        <section class="community-filter-card" aria-labelledby="community-filter-title">
+                            <h3 id="community-filter-title">Filter</h3>
+                            <div class="feed-filter-options" role="group" aria-label="Filter community posts">
+                                <button class="feed-filter-option" type="button" data-feed-filter="all" data-feed-label="All posts" aria-pressed="false">All posts <span><?= count($posts) ?></span></button>
+                                <button class="feed-filter-option selected" type="button" data-feed-filter="announcement" data-feed-label="Announcements" aria-pressed="true">Announcements <span><?= $categoryCounts['announcement'] ?></span></button>
+                                <button class="feed-filter-option" type="button" data-feed-filter="concern" data-feed-label="Concerns" aria-pressed="false">Concerns <span><?= $categoryCounts['concern'] ?></span></button>
+                                <button class="feed-filter-option" type="button" data-feed-filter="question" data-feed-label="Questions" aria-pressed="false">Questions <span><?= $categoryCounts['question'] ?></span></button>
+                                <button class="feed-filter-option" type="button" data-feed-filter="suggestion" data-feed-label="Suggestions" aria-pressed="false">Suggestions <span><?= $categoryCounts['suggestion'] ?></span></button>
+                            </div>
+                        </section>
+                    </aside>
                 </div>
+                <dialog class="post-detail-dialog" id="post-detail-dialog" aria-label="Community post details">
+                    <div id="post-detail-content"></div>
+                </dialog>
             </section>
 
             <section class="page-view <?= $page === 'bills' ? '' : 'hidden' ?>" id="page-bills" aria-labelledby="bills-title" aria-hidden="<?= $page !== 'bills' ? 'true' : 'false' ?>">
@@ -432,8 +452,10 @@ $accountTypeLabel = $user['role'] === 'admin'
 
     <nav class="mobile-nav" aria-label="Main navigation">
         <button class="mobile-nav-link <?= $page === 'home' ? 'active' : '' ?>" type="button" data-page="home" aria-label="Home"><span aria-hidden="true">⌂</span><small>Home</small></button>
-        <button class="mobile-create" type="button" data-page="create" aria-label="Create a post">＋</button>
         <button class="mobile-nav-link <?= $page === 'bills' ? 'active' : '' ?>" type="button" data-page="bills" aria-label="Bills"><span aria-hidden="true">▤</span><small>Bills</small></button>
+        <?php if ($user['role'] === 'admin'): ?>
+            <button class="mobile-nav-link <?= $page === 'admin' ? 'active' : '' ?>" type="button" data-page="admin" aria-label="HOA management"><span aria-hidden="true">⚙</span><small>Admin</small></button>
+        <?php endif; ?>
     </nav>
 
     <div class="notification-backdrop hidden" id="notification-backdrop" aria-hidden="true">

@@ -61,8 +61,70 @@ final class Database
 
         self::ensureRegistrationColumns(self::$connection);
         self::ensurePayMongoColumns(self::$connection);
+        SubdivisionRepository::syncInventory(self::$connection);
+        self::ensureSubdivisionLotRelation(self::$connection);
 
         return self::$connection;
+    }
+
+    private static function ensureSubdivisionLotRelation(PDO $db): void
+    {
+        $column = $db->query("SHOW COLUMNS FROM users LIKE 'subdivision_lot_id'")->fetch();
+        if ($column === false) {
+            $db->exec('ALTER TABLE users ADD COLUMN subdivision_lot_id VARCHAR(16) NULL AFTER house_no');
+        }
+
+        $inventory = $db->query(
+            'SELECT svg_id, block_no, lot_no FROM subdivision_lots'
+        )->fetchAll();
+        $lotIdsByAddress = [];
+        foreach ($inventory as $lot) {
+            $lotIdsByAddress[$lot['block_no'] . ':' . $lot['lot_no']] = $lot['svg_id'];
+        }
+
+        $residents = $db->query(
+            "SELECT id, house_no FROM users
+             WHERE subdivision_lot_id IS NULL AND role = 'resident' AND house_no IS NOT NULL"
+        )->fetchAll();
+        $linkResident = $db->prepare(
+            'UPDATE users SET subdivision_lot_id = :lot_id
+             WHERE id = :id AND subdivision_lot_id IS NULL'
+        );
+        foreach ($residents as $resident) {
+            if (!preg_match('/\b(?:block|blk)\s*(\d+)\b.*?\blot\s*(\d+)\b/i', $resident['house_no'], $match)) {
+                continue;
+            }
+            $address = (int) $match[1] . ':' . (int) $match[2];
+            if (isset($lotIdsByAddress[$address])) {
+                $linkResident->execute([
+                    'lot_id' => $lotIdsByAddress[$address],
+                    'id' => $resident['id'],
+                ]);
+            }
+        }
+
+        $index = $db->query(
+            "SHOW INDEX FROM users WHERE Key_name = 'idx_users_subdivision_lot'"
+        )->fetch();
+        if ($index === false) {
+            $db->exec('CREATE INDEX idx_users_subdivision_lot ON users (subdivision_lot_id)');
+        }
+
+        $foreignKey = $db->query(
+            "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
+               AND COLUMN_NAME = 'subdivision_lot_id'
+               AND REFERENCED_TABLE_NAME = 'subdivision_lots'
+             LIMIT 1"
+        )->fetch();
+        if ($foreignKey === false) {
+            $db->exec(
+                'ALTER TABLE users
+                 ADD CONSTRAINT fk_users_subdivision_lot
+                 FOREIGN KEY (subdivision_lot_id) REFERENCES subdivision_lots (svg_id)
+                 ON UPDATE CASCADE ON DELETE SET NULL'
+            );
+        }
     }
 
     private static function ensureRegistrationColumns(PDO $db): void

@@ -41,7 +41,7 @@ foreach ($publicStaticRoots as $urlPrefix => $directory) {
         && is_file($assetPath)
         && in_array(
             strtolower(pathinfo($assetPath, PATHINFO_EXTENSION)),
-            ['css', 'js', 'jpg', 'jpeg', 'png', 'webp', 'svg', 'pdf'],
+            ['css', 'js', 'jpg', 'jpeg', 'png', 'webp', 'svg', 'pdf', 'html', 'csv'],
             true
         )) {
         $isPublicAsset = true;

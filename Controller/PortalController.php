@@ -49,6 +49,12 @@ final class PortalController
             redirect_to('index.php?action=login');
         }
 
+        if ($action === 'subdivision-lot' && $method === 'GET') {
+            $this->requireRole(['admin']);
+            $this->showSubdivisionLot();
+            return;
+        }
+
         // Community comments: route comment submissions to the JSON endpoint.
         if ($action === 'comment' && $method === 'POST') {
             $this->addComment();
@@ -91,6 +97,30 @@ final class PortalController
         require __DIR__ . '/../Views/auth.php';
     }
 
+    private function showSubdivisionLot(): void
+    {
+        $lotId = (string) ($_GET['lot'] ?? '');
+        if (!preg_match('/^B[1-9]\d*-L[1-9]\d*$/D', $lotId)) {
+            $this->showSubdivisionLotNotFound();
+            return;
+        }
+
+        $lot = (new SubdivisionRepository($this->db))->lotDetails($lotId);
+        if ($lot === null) {
+            $this->showSubdivisionLotNotFound();
+            return;
+        }
+
+        require __DIR__ . '/../Views/subdivision_lot.php';
+    }
+
+    private function showSubdivisionLotNotFound(): void
+    {
+        http_response_code(404);
+        $errorMessage = 'That subdivision lot could not be found.';
+        require __DIR__ . '/../Views/error.php';
+    }
+
     private function showDashboard(): void
     {
         $user = current_user();
@@ -121,6 +151,22 @@ final class PortalController
             || ($page === 'admin' && !$this->canAccessAdmin($user))) {
             $page = 'home';
         }
+        $adminSection = 'overview';
+        if ($page === 'admin') {
+            $adminSection = (string) ($_GET['section'] ?? 'overview');
+            $allowedAdminSections = [
+                'announcements',
+                'fees-payments',
+                'expenses',
+                'subdivision-map',
+                'resident-requests',
+                'overview',
+            ];
+            if (!in_array($adminSection, $allowedAdminSections, true)) {
+                flash('error', 'That HOA management section is unavailable.');
+                redirect_to('index.php?page=admin&section=overview');
+            }
+        }
 
         $posts = $this->portal->posts();
         $postIds = array_map(static fn(array $post): int => (int) $post['id'], $posts);
@@ -143,9 +189,15 @@ final class PortalController
         $pendingTenants = $this->canManageTenants($user)
             ? $this->users->pendingTenantsForHomeowner((int) $user['id'])
             : [];
+        $subdivisionLots = $user['role'] === 'admin'
+            ? (new SubdivisionRepository($this->db))->lots()
+            : [];
         
         $pendingPayments = $this->canReviewPayments($user) ? $this->portal->pendingPayments() : [];
         $expenses = $this->canManageExpenses($user) ? $this->portal->expenses() : [];
+        $announcements = $adminSection === 'announcements' && $user['role'] === 'admin'
+            ? $this->portal->announcements()
+            : [];
         $flashMessage = consume_flash();
 
         require __DIR__ . '/../Views/dashboard.php';
@@ -219,7 +271,7 @@ final class PortalController
                 if ($title === '' || mb_strlen($title) > 200 || $body === ''
                     || mb_strlen($body) > 10000) {
                     flash('error', 'Enter an announcement title and message.');
-                    redirect_to('index.php?page=admin');
+                        redirect_to('index.php?page=admin&section=announcements');
                 }
                 $this->portal->createAnnouncement(
                     $userId,
@@ -228,7 +280,7 @@ final class PortalController
                     isset($_POST['is_pinned'])
                 );
                 flash('success', 'The announcement was published and residents were notified.');
-                redirect_to('index.php?page=home');
+                redirect_to('index.php?page=admin&section=announcements');
 
             case 'submit-payment':
                 $feeId = filter_var($_POST['fee_id'] ?? null, FILTER_VALIDATE_INT);
@@ -262,11 +314,11 @@ final class PortalController
                     || !$this->validDate($dueDate)
                     || !in_array($type, ['monthly', 'special'], true)) {
                     flash('error', 'Enter a title, valid positive amount, due date, and fee type.');
-                    redirect_to('index.php?page=admin');
+                    redirect_to('index.php?page=admin&section=fees-payments');
                 }
                 $this->portal->createFee($userId, $title, $description, $amount, $dueDate, $type);
                 flash('success', 'The fee has been created.');
-                redirect_to('index.php?page=admin');
+                redirect_to('index.php?page=admin&section=fees-payments');
 
             case 'review-payment':
                 $this->requireRole(['admin']);
@@ -274,7 +326,7 @@ final class PortalController
                 $status = (string) ($_POST['status'] ?? '');
                 if (!$paymentId || !in_array($status, ['verified', 'rejected'], true)) {
                     flash('error', 'The payment review details are invalid.');
-                    redirect_to('index.php?page=admin');
+                    redirect_to('index.php?page=admin&section=fees-payments');
                 }
                 if (!$this->portal->reviewPayment(
                     $paymentId,
@@ -286,7 +338,7 @@ final class PortalController
                 } else {
                     flash('success', 'Payment marked as ' . $status . '.');
                 }
-                redirect_to('index.php?page=admin');
+                redirect_to('index.php?page=admin&section=fees-payments');
 
             case 'approve-resident':
                 $this->requireRole(['admin']);
@@ -294,17 +346,17 @@ final class PortalController
                 $status = (string) ($_POST['status'] ?? '');
                 if (!$residentId || !in_array($status, ['approved', 'rejected'], true)) {
                     flash('error', 'The resident approval details are invalid.');
-                    redirect_to('index.php?page=admin');
+                    redirect_to('index.php?page=admin&section=resident-requests');
                 }
                 if (!$this->users->setResidentStatus($residentId, $status)) {
                     flash('error', 'That resident was already reviewed or no longer exists.');
-                    redirect_to('index.php?page=admin');
+                    redirect_to('index.php?page=admin&section=resident-requests');
                 }
                 if ($status === 'approved') {
                     $this->users->notify($residentId, 'announcement', 'Your Greenside Homes account has been approved.', '?page=home');
                 }
                 flash('success', 'Resident request marked as ' . $status . '.');
-                redirect_to('index.php?page=admin');
+                redirect_to('index.php?page=admin&section=resident-requests');
 
             case 'review-tenant':
                 if (!$this->canManageTenants($user)) {
@@ -342,7 +394,7 @@ final class PortalController
                     || $category === '' || mb_strlen($category) > 100
                     || !$this->validDate($expenseDate)) {
                     flash('error', 'Enter an expense description, valid amount, category, and date.');
-                    redirect_to('index.php?page=admin');
+                    redirect_to('index.php?page=admin&section=expenses');
                 }
                 $receiptPath = store_private_upload($_FILES['receipt_image'] ?? [], 'expenses', false);
                 try {
@@ -361,7 +413,7 @@ final class PortalController
                     throw $exception;
                 }
                 flash('success', 'Expense recorded.');
-                redirect_to('index.php?page=admin');
+                redirect_to('index.php?page=admin&section=expenses');
 
             case 'paymongo-checkout':
                 $feeId = filter_var($_POST['fee_id'] ?? null, FILTER_VALIDATE_INT);

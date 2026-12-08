@@ -52,12 +52,12 @@ final class AuthController
         $occupancyType = (string) ($_POST['occupancy_type'] ?? '');
         $blockNo = trim((string) ($_POST['block_no'] ?? ''));
         $lotNo = trim((string) ($_POST['lot_no'] ?? ''));
-        $houseNo = $this->formatHouseNo($blockNo, $lotNo);
+        $subdivisionLot = $this->resolveSubdivisionLot($blockNo, $lotNo);
         $password = (string) ($_POST['password'] ?? '');
 
         if ($fullName === '' || mb_strlen($fullName) > 150
             || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254
-            || mb_strlen($phone) > 32 || $houseNo === null
+            || mb_strlen($phone) > 32 || $subdivisionLot === null
             || !in_array($occupancyType, ['homeowner', 'tenant'], true)
             || strlen($password) < 10 || strlen($password) > 200) {
             flash('error', 'Please complete each field, select an account type and a valid Block and Lot. Passwords must be at least 10 characters.');
@@ -103,7 +103,8 @@ final class AuthController
                 $email,
                 $password,
                 $phone,
-                $houseNo,
+                $subdivisionLot['house_no'],
+                $subdivisionLot['svg_id'],
                 $occupancyType,
                 $ownershipProof,
                 $ownershipProofName
@@ -114,7 +115,7 @@ final class AuthController
             redirect_to('index.php?action=register');
         } catch (PDOException $exception) {
             $this->removeRegistrationProof($ownershipProof);
-            if (($exception->errorInfo[0] ?? null) === '23000') {
+            if (($exception->errorInfo[1] ?? null) === 1062) {
                 flash('error', 'An account already uses that email address.');
                 redirect_to('index.php?action=register');
             }
@@ -127,7 +128,7 @@ final class AuthController
         redirect_to('index.php?action=login');
     }
 
-    private function formatHouseNo(string $blockNo, string $lotNo): ?string
+    private function resolveSubdivisionLot(string $blockNo, string $lotNo): ?array
     {
         if (!preg_match('/^[1-9]\d*\z/', $blockNo)
             || !preg_match('/^[1-9]\d*\z/', $lotNo)) {
@@ -144,7 +145,10 @@ final class AuthController
             return null;
         }
 
-        return sprintf('Block %d, Lot %d', $blockNumber, $lotNumber);
+        return [
+            'svg_id' => sprintf('B%d-L%d', $blockNumber, $lotNumber),
+            'house_no' => sprintf('Block %d, Lot %d', $blockNumber, $lotNumber),
+        ];
     }
 
     private function removeRegistrationProof(?string $relativePath): void
