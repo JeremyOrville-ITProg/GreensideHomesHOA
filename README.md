@@ -26,12 +26,24 @@ only shows a note because browsers do not execute PHP from `file://`.
    The administrator must be created before residents can be approved. The
    command-line tool only creates an administrator when none exists.
 
-To display example community posts and bills from MySQL, import
-`Model/seed_demo.sql` into the `greenside_hoa` database **after** creating the
-administrator. The script is safe to run again and uses the administrator as
-the sample author/fee creator. It does not create fake residents or payments.
-Real payment history appears when a resident submits a receipt and an HOA
-reviewer verifies it.
+The subdivision lot inventory is read from `Assets/greenside_houses.csv` and
+synchronized into the `subdivision_lots` table when the application connects
+to the database. Resident accounts reference their lot through
+`users.subdivision_lot_id`; the admin site map uses the lot geometry in
+`Assets/greenside_map.html`, lists linked resident accounts, and filters by
+block, occupancy, account approval, and dues status. Selecting a lot opens an
+admin-only details page with its occupancy, dues, concerns, and linked resident
+accounts.
+
+To load the sample community posts, bills, residents, payments, and map dues
+statuses, import `Model/seed_demo.sql` into the `greenside_hoa` database after
+the schema and an application connection (which synchronizes the lot inventory
+and user/lot relationship). The demo creates a sample homeowner account for
+each lot without an existing approved or pending resident account, so all
+inventory lots appear occupied. It uses block and lot addresses that match the
+subdivision inventory and recreates its sample users and portal content.
+Use the seeder only to reset a disposable demo database; it clears existing
+accounts and portal content, including any administrator created separately.
 
 The local XAMPP defaults are `127.0.0.1:3306`, database `greenside_hoa`, user
 `root`, and a blank password. Configure `HOA_DB_HOST`, `HOA_DB_PORT`,

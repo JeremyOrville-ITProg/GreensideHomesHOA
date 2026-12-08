@@ -26,6 +26,18 @@ final class PortalRepository
         )->fetchAll();
     }
 
+    public function announcements(): array
+    {
+        return $this->db->query(
+            'SELECT p.id, p.title, p.body, p.is_pinned, p.is_archived, p.created_at,
+                    u.full_name
+             FROM posts p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE p.is_announcement = TRUE
+             ORDER BY p.created_at DESC, p.id DESC'
+        )->fetchAll();
+    }
+
     // Edit an active post only when the user owns it or is an administrator.
     public function updatePost(
         int $postId,

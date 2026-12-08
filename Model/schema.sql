@@ -6,6 +6,16 @@ CREATE DATABASE IF NOT EXISTS greenside_hoa
 
 USE greenside_hoa;
 
+CREATE TABLE IF NOT EXISTS subdivision_lots (
+  svg_id VARCHAR(16) NOT NULL,
+  block_no SMALLINT UNSIGNED NOT NULL,
+  lot_no SMALLINT UNSIGNED NOT NULL,
+  dues_status ENUM('paid', 'pending', 'overdue') NULL,
+  PRIMARY KEY (svg_id),
+  UNIQUE KEY uq_subdivision_block_lot (block_no, lot_no),
+  KEY idx_subdivision_block (block_no)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   full_name VARCHAR(150) NOT NULL,
@@ -13,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   phone VARCHAR(32) NULL,
   house_no VARCHAR(100) NULL,
+  subdivision_lot_id VARCHAR(16) NULL,
   role ENUM('resident', 'admin') NOT NULL DEFAULT 'resident',
   occupancy_type ENUM('homeowner', 'tenant') NOT NULL DEFAULT 'homeowner',
   ownership_proof VARCHAR(512) NULL,
@@ -21,7 +32,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_email (email),
-  KEY idx_users_status_role (status, role)
+  KEY idx_users_status_role (status, role),
+  KEY idx_users_subdivision_lot (subdivision_lot_id),
+  CONSTRAINT fk_users_subdivision_lot
+    FOREIGN KEY (subdivision_lot_id) REFERENCES subdivision_lots (svg_id)
+    ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS fees (

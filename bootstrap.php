@@ -10,6 +10,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
 
+require_once __DIR__ . '/Model/SubdivisionRepository.php';
 require_once __DIR__ . '/Model/Database.php';
 require_once __DIR__ . '/Model/UserRepository.php';
 require_once __DIR__ . '/Model/PortalRepository.php';
@@ -24,33 +25,7 @@ function e(mixed $value): string
 
 function property_lots_by_block(): array
 {
-    $blockLotCounts = [
-        1 => 44,
-        2 => 68,
-        3 => 6,
-        4 => 12,
-        5 => 12,
-        6 => 12,
-        7 => 12,
-        8 => 12,
-        9 => 12,
-        10 => 12,
-        11 => 12,
-        12 => 12,
-        13 => 12,
-        15 => 10,
-        16 => 10,
-        17 => 10,
-        18 => 11,
-        19 => 11,
-    ];
-    $lotsByBlock = [];
-    foreach ($blockLotCounts as $blockNo => $lotCount) {
-        $lotsByBlock[$blockNo] = range(1, $lotCount);
-    }
-    $lotsByBlock[1] = array_values(array_diff($lotsByBlock[1], [7]));
-
-    return $lotsByBlock;
+    return SubdivisionRepository::lotsByBlockFromCsv();
 }
 
 function store_private_upload(array $file, string $folder, bool $required): ?string

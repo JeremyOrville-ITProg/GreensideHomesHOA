@@ -1,31 +1,74 @@
 USE greenside_hoa;
 
 DELETE FROM reactions;
-<<<<<<< HEAD
-=======
 -- Community comments: clear comments before loading demo data.
 DELETE FROM comments;
->>>>>>> origin/GreensideSoftReset
 DELETE FROM notifications;
 DELETE FROM payments;
 DELETE FROM expenses;
 DELETE FROM fees;
 DELETE FROM posts;
 DELETE FROM users;
+UPDATE subdivision_lots SET dues_status = NULL;
 
-INSERT INTO users (id, full_name, email, password_hash, phone, house_no, role, status, created_at) VALUES
-(1, 'HOA Administrator', 'admin@greenside.local', '$2y$12$N9NyZ1AaNwV81EwJEI4xLOt0bYE4vC7gp8G77CjUtSrlOHWvIZKGe', '0917-888-0001', 'Block 1 Lot 1', 'admin', 'approved', '2026-11-01 08:00:00'),
-(2, 'Marites Ramos', 'marites.blk8@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0917-111-2233', 'Blk 8 Lot 14', 'resident', 'approved', '2026-11-02 09:15:00'),
-(3, 'Kuya Jun Reyes', 'jun.reyes@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0918-222-3344', 'Phase 2 Blk 4 Lot 9', 'resident', 'approved', '2026-11-02 10:30:00'),
-(4, 'Elena Cruz', 'elena.cruz@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0919-333-4455', 'Blk 12 Lot 18', 'resident', 'approved', '2026-11-03 11:20:00'),
-(5, 'Bong Santos', 'bong.santos@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0920-444-5566', 'Phase 1 Blk 3 Lot 2', 'resident', 'approved', '2026-11-03 14:00:00'),
-(6, 'Arnel Bautista', 'arnel.bautista@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0921-555-6677', 'Blk 15 Lot 5', 'resident', 'approved', '2026-11-04 15:45:00'),
-(7, 'Aling Nida Mercado', 'nida.mercado@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0922-666-7788', 'Phase 1 Blk 7 Lot 21', 'resident', 'approved', '2026-11-05 16:30:00'),
-(8, 'Carlo Dizon', 'carlo.dizon@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0923-777-8899', 'Phase 2 Blk 10 Lot 3', 'resident', 'approved', '2026-11-06 17:10:00'),
-(9, 'Grace Tolentino', 'grace.tolentino@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0924-888-9900', 'Blk 5 Lot 12', 'resident', 'approved', '2026-11-07 08:40:00'),
-(10, 'Wilson Gomez', 'wilson@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0925-999-0011', 'Phase 2 Blk 9 Lot 15', 'resident', 'pending', '2026-11-21 15:14:52'),
-(11, 'Jeremy Desiderio', 'jeremytest@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0926-000-1122', 'Block 6 Lot 7', 'resident', 'pending', '2026-11-21 15:15:43'),
-(12, 'Ricardo Admin', 'ricardoadmin@gmail.com', '$2y$12$N9NyZ1AaNwV81EwJEI4xLOt0bYE4vC7gp8G77CjUtSrlOHWvIZKGe', '0917-888-0002', 'Admin Office', 'admin', 'approved', '2026-11-21 15:17:25');
+INSERT INTO subdivision_lots (svg_id, block_no, lot_no) VALUES
+('B8-L8', 8, 8),
+('B4-L9', 4, 9),
+('B12-L10', 12, 10),
+('B3-L2', 3, 2),
+('B15-L5', 15, 5),
+('B7-L11', 7, 11),
+('B10-L3', 10, 3),
+('B5-L12', 5, 12),
+('B9-L11', 9, 11),
+('B6-L7', 6, 7)
+ON DUPLICATE KEY UPDATE block_no = VALUES(block_no), lot_no = VALUES(lot_no);
+
+INSERT INTO users (id, full_name, email, password_hash, phone, house_no, subdivision_lot_id, role, status, created_at) VALUES
+(1, 'HOA Administrator', 'admin@greenside.local', '$2y$12$N9NyZ1AaNwV81EwJEI4xLOt0bYE4vC7gp8G77CjUtSrlOHWvIZKGe', '0917-888-0001', 'Admin Office', NULL, 'admin', 'approved', '2026-11-01 08:00:00'),
+(2, 'Marites Ramos', 'marites.blk8@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0917-111-2233', 'Block 8, Lot 8', 'B8-L8', 'resident', 'approved', '2026-11-02 09:15:00'),
+(3, 'Kuya Jun Reyes', 'jun.reyes@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0918-222-3344', 'Block 4, Lot 9', 'B4-L9', 'resident', 'approved', '2026-11-02 10:30:00'),
+(4, 'Elena Cruz', 'elena.cruz@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0919-333-4455', 'Block 12, Lot 10', 'B12-L10', 'resident', 'approved', '2026-11-03 11:20:00'),
+(5, 'Bong Santos', 'bong.santos@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0920-444-5566', 'Block 3, Lot 2', 'B3-L2', 'resident', 'approved', '2026-11-03 14:00:00'),
+(6, 'Arnel Bautista', 'arnel.bautista@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0921-555-6677', 'Block 15, Lot 5', 'B15-L5', 'resident', 'approved', '2026-11-04 15:45:00'),
+(7, 'Aling Nida Mercado', 'nida.mercado@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0922-666-7788', 'Block 7, Lot 11', 'B7-L11', 'resident', 'approved', '2026-11-05 16:30:00'),
+(8, 'Carlo Dizon', 'carlo.dizon@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0923-777-8899', 'Block 10, Lot 3', 'B10-L3', 'resident', 'approved', '2026-11-06 17:10:00'),
+(9, 'Grace Tolentino', 'grace.tolentino@greenside.local', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0924-888-9900', 'Block 5, Lot 12', 'B5-L12', 'resident', 'approved', '2026-11-07 08:40:00'),
+(10, 'Wilson Gomez', 'wilson@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0925-999-0011', 'Block 9, Lot 11', 'B9-L11', 'resident', 'pending', '2026-11-21 15:14:52'),
+(11, 'Jeremy Desiderio', 'jeremytest@gmail.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', '0926-000-1122', 'Block 6, Lot 7', 'B6-L7', 'resident', 'pending', '2026-11-21 15:15:43'),
+(12, 'Ricardo Admin', 'ricardoadmin@gmail.com', '$2y$12$N9NyZ1AaNwV81EwJEI4xLOt0bYE4vC7gp8G77CjUtSrlOHWvIZKGe', '0917-888-0002', 'Admin Office', NULL, 'admin', 'approved', '2026-11-21 15:17:25');
+
+INSERT INTO users (
+  full_name, email, password_hash, house_no, subdivision_lot_id,
+  role, occupancy_type, status
+)
+SELECT
+  CONCAT('Demo Homeowner ', l.svg_id),
+  CONCAT('owner.', LOWER(l.svg_id), '@greenside.local'),
+  '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi',
+  CONCAT('Block ', l.block_no, ', Lot ', l.lot_no),
+  l.svg_id,
+  'resident',
+  'homeowner',
+  'approved'
+FROM subdivision_lots l
+WHERE NOT EXISTS (
+  SELECT 1 FROM users u
+  WHERE u.subdivision_lot_id = l.svg_id
+    AND u.role = 'resident'
+    AND u.status IN ('approved', 'pending')
+);
+
+UPDATE subdivision_lots
+SET dues_status = CASE svg_id
+  WHEN 'B8-L8' THEN 'paid'
+  WHEN 'B4-L9' THEN 'paid'
+  WHEN 'B12-L10' THEN 'paid'
+  WHEN 'B3-L2' THEN 'pending'
+  WHEN 'B15-L5' THEN 'pending'
+  WHEN 'B7-L11' THEN 'overdue'
+  ELSE NULL
+END;
 
 INSERT INTO fees (id, title, description, amount, due_date, type, created_by, created_at) VALUES
 (1, 'Monthly HOA Maintenance Dues - November 2026', 'Routine village maintenance, security guard compensation, and street illumination', 350.00, '2026-11-20', 'monthly', 1, '2026-11-01 08:30:00'),

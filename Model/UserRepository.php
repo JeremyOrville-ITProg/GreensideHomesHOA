@@ -39,6 +39,7 @@ final class UserRepository
         string $password,
         string $phone,
         string $houseNo,
+        string $subdivisionLotId,
         string $occupancyType,
         ?string $ownershipProof,
         ?string $ownershipProofName
@@ -49,10 +50,10 @@ final class UserRepository
 
         $statement = $this->db->prepare(
             "INSERT INTO users (
-                full_name, email, password_hash, phone, house_no, role,
+                full_name, email, password_hash, phone, house_no, subdivision_lot_id, role,
                 occupancy_type, ownership_proof, ownership_proof_name, status
              ) VALUES (
-                :full_name, :email, :password_hash, :phone, :house_no, 'resident',
+                :full_name, :email, :password_hash, :phone, :house_no, :subdivision_lot_id, 'resident',
                 :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
              )"
         );
@@ -62,6 +63,7 @@ final class UserRepository
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             'phone' => trim($phone) !== '' ? trim($phone) : null,
             'house_no' => trim($houseNo),
+            'subdivision_lot_id' => $subdivisionLotId,
             'occupancy_type' => $occupancyType,
             'ownership_proof' => $ownershipProof,
             'ownership_proof_name' => $ownershipProofName,
