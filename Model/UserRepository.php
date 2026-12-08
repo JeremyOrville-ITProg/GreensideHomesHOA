@@ -126,6 +126,27 @@ final class UserRepository
         )->fetchAll();
     }
 
+    /** Lists pending tenants at the address of an approved homeowner. */
+    public function pendingTenantsForHomeowner(int $homeownerId): array
+    {
+        $statement = $this->db->prepare(
+            "SELECT tenant.id, tenant.full_name, tenant.email, tenant.house_no, tenant.created_at
+             FROM users AS tenant
+             INNER JOIN users AS homeowner ON homeowner.house_no = tenant.house_no
+             WHERE homeowner.id = :homeowner_id
+               AND homeowner.role = 'resident'
+               AND homeowner.occupancy_type = 'homeowner'
+               AND homeowner.status = 'approved'
+               AND tenant.role = 'resident'
+               AND tenant.occupancy_type = 'tenant'
+               AND tenant.status = 'pending'
+             ORDER BY tenant.created_at ASC"
+        );
+        $statement->execute(['homeowner_id' => $homeownerId]);
+
+        return $statement->fetchAll();
+    }
+
     public function pendingHomeownerProof(int $userId): ?array
     {
         $statement = $this->db->prepare(
@@ -181,6 +202,34 @@ final class UserRepository
              WHERE id = :id AND role = 'resident' AND status = 'pending'"
         );
         $statement->execute(['status' => $status, 'id' => $userId]);
+        return $statement->rowCount() === 1;
+    }
+
+    /** Reviews a pending tenant only when their address matches the homeowner's. */
+    public function setTenantStatusForHomeowner(
+        int $tenantId,
+        int $homeownerId,
+        string $status
+    ): bool {
+        $statement = $this->db->prepare(
+            "UPDATE users AS tenant
+             INNER JOIN users AS homeowner ON homeowner.house_no = tenant.house_no
+             SET tenant.status = :status
+             WHERE tenant.id = :tenant_id
+               AND tenant.role = 'resident'
+               AND tenant.occupancy_type = 'tenant'
+               AND tenant.status = 'pending'
+               AND homeowner.id = :homeowner_id
+               AND homeowner.role = 'resident'
+               AND homeowner.occupancy_type = 'homeowner'
+               AND homeowner.status = 'approved'"
+        );
+        $statement->execute([
+            'status' => $status,
+            'tenant_id' => $tenantId,
+            'homeowner_id' => $homeownerId,
+        ]);
+
         return $statement->rowCount() === 1;
     }
 

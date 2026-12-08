@@ -38,6 +38,9 @@ if (!isset($userReactions) || !is_array($userReactions)) {
 if (!isset($pendingResidents) || !is_array($pendingResidents)) {
     $pendingResidents = [];
 }
+if (!isset($pendingTenants) || !is_array($pendingTenants)) {
+    $pendingTenants = [];
+}
 if (!isset($pendingPayments) || !is_array($pendingPayments)) {
     $pendingPayments = [];
 }
@@ -390,12 +393,26 @@ $accountTypeLabel = $user['role'] === 'admin'
                     <section class="profile-card"><div class="profile-cover"></div>
                         <div class="profile-details"><span class="avatar avatar-profile"><?= e($initials($user['full_name'])) ?></span>
                             <div><h2><?= e($user['full_name']) ?></h2><p><?= e($user['house_no'] ?: 'House details not provided') ?></p><span class="verified-label"><span class="status-dot"></span> Approved <?= e($accountTypeLabel) ?></span></div>
+                            <form class="profile-logout-form" method="post" action="index.php?action=logout"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><button class="button button-logout" type="submit">Log out</button></form>
                         </div>
                     </section>
                     <section class="aside-card account-menu"><h2>Account details</h2>
                         <div class="account-info-row"><strong>Email</strong><span><?= e($user['email']) ?></span></div>
-                        <div class="account-info-row"><strong>House / block / lot</strong><span><?= e($user['house_no'] ?: 'Not provided') ?></span></div>
+                        <div class="account-info-row"><strong>House (Block & Lot)</strong><span><?= e($user['house_no'] ?: 'Not provided') ?></span></div>
                         <div class="account-info-row"><strong>Account type</strong><span><?= e($accountTypeLabel) ?></span></div>
+                        <?php if ($user['role'] === 'resident' && $user['occupancy_type'] === 'homeowner'): ?>
+                            <section class="tenant-approvals-section" aria-labelledby="tenant-approvals-title">
+                                <div class="tenant-approvals-heading"><h3 id="tenant-approvals-title">Tenant Approvals</h3><span><?= count($pendingTenants) ?></span></div>
+                                <?php if ($pendingTenants === []): ?><p class="muted-copy">No pending tenant requests for your home.</p><?php endif; ?>
+                                <?php foreach ($pendingTenants as $tenant): ?>
+                                    <div class="admin-row">
+                                        <div><strong><?= e($tenant['full_name']) ?></strong><small><?= e($tenant['email']) ?> · <?= e($tenant['house_no']) ?> · Requested <?= e(date('M j, Y', strtotime($tenant['created_at']))) ?></small></div>
+                                        <form method="post" action="index.php?action=review-tenant"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="tenant_id" value="<?= (int) $tenant['id'] ?>"><input type="hidden" name="status" value="approved"><button class="button button-primary" type="submit">Approve</button></form>
+                                        <form method="post" action="index.php?action=review-tenant"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="tenant_id" value="<?= (int) $tenant['id'] ?>"><input type="hidden" name="status" value="rejected"><button class="button button-logout" type="submit">Reject</button></form>
+                                    </div>
+                                <?php endforeach; ?>
+                            </section>
+                        <?php endif; ?>
                         <?php if ($user['role'] === 'admin'): ?>
                             <button class="profile-admin-link" type="button" data-page="admin">
                                 <span class="menu-icon" aria-hidden="true">⚙</span>
@@ -404,7 +421,6 @@ $accountTypeLabel = $user['role'] === 'admin'
                             </button>
                         <?php endif; ?>
                     </section>
-                    <form method="post" action="index.php?action=logout"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><button class="button button-logout" type="submit">Log out</button></form>
                 </div>
             </section>
 

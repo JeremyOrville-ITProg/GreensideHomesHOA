@@ -140,6 +140,9 @@ final class PortalController
         /*Retrieving data from database for Analytics */
         $pendingResidents = $this->canManageResidents($user) ? $this->users->pendingResidents() : [];
         $approvedResidents = $this->canManageResidents($user) ? $this->users->approvedResidents() : 0;
+        $pendingTenants = $this->canManageTenants($user)
+            ? $this->users->pendingTenantsForHomeowner((int) $user['id'])
+            : [];
         
         $pendingPayments = $this->canReviewPayments($user) ? $this->portal->pendingPayments() : [];
         $expenses = $this->canManageExpenses($user) ? $this->portal->expenses() : [];
@@ -302,6 +305,32 @@ final class PortalController
                 }
                 flash('success', 'Resident request marked as ' . $status . '.');
                 redirect_to('index.php?page=admin');
+
+            case 'review-tenant':
+                if (!$this->canManageTenants($user)) {
+                    http_response_code(403);
+                    exit('Only homeowners can review tenant requests.');
+                }
+                $tenantId = filter_var($_POST['tenant_id'] ?? null, FILTER_VALIDATE_INT);
+                $status = (string) ($_POST['status'] ?? '');
+                if (!$tenantId || !in_array($status, ['approved', 'rejected'], true)) {
+                    flash('error', 'The tenant review details are invalid.');
+                    redirect_to('index.php?page=profile');
+                }
+                if (!$this->users->setTenantStatusForHomeowner((int) $tenantId, $userId, $status)) {
+                    flash('error', 'That tenant request is no longer available for your home.');
+                    redirect_to('index.php?page=profile');
+                }
+                if ($status === 'approved') {
+                    $this->users->notify(
+                        (int) $tenantId,
+                        'announcement',
+                        'Your Greenside Homes tenant account has been approved.',
+                        '?page=home'
+                    );
+                }
+                flash('success', 'Tenant request marked as ' . $status . '.');
+                redirect_to('index.php?page=profile');
 
             case 'create-expense':
                 $this->requireRole(['admin']);
@@ -626,6 +655,12 @@ final class PortalController
     private function canAccessAdmin(array $user): bool
     {
         return $user['role'] === 'admin';
+    }
+
+    /** Returns whether the user is a homeowner allowed to review tenant requests. */
+    private function canManageTenants(array $user): bool
+    {
+        return $user['role'] === 'resident' && $user['occupancy_type'] === 'homeowner';
     }
 
     private function handlePayMongoWebhook(): never

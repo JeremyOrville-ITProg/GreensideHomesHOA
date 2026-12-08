@@ -510,6 +510,7 @@ h1 span { color: #e5ab4e; font-size: .75em; }
 .profile-card { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
 .profile-cover { height: 94px; background: radial-gradient(circle at 85% 20%, rgba(255,255,255,.2) 0 12%, transparent 12.5%), linear-gradient(115deg, #e1f1e5, #f0f7ef 55%, #deeee3); }
 .profile-details { display: flex; align-items: center; gap: 14px; padding: 0 21px 20px; }
+.profile-logout-form { margin-left: auto; }
 .avatar-profile { width: 62px; height: 62px; margin-top: -21px; border: 4px solid white; background: #cfe7d5; font-size: 14px; }
 .profile-details > div { padding-top: 9px; }
 .profile-details h2 { margin: 0 0 4px; font-size: 16px; }
@@ -519,6 +520,34 @@ h1 span { color: #e5ab4e; font-size: .75em; }
 .edit-profile { min-height: 34px; margin-left: auto; font-size: 10px; }
 .account-menu { padding: 18px 20px 8px; }
 .account-menu h2 { margin: 0 0 7px; font-size: 14px; }
+
+.tenant-approvals-section {
+  margin-top: 12px;
+  border-top: 1px solid #dde7df;
+  padding-top: 10px;
+}
+.tenant-approvals-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tenant-approvals-heading h3 {
+  margin: 0;
+  font-size: 12px;
+}
+.tenant-approvals-heading > span {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  background: #eaf5ee;
+  color: var(--green-dark);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .account-menu > button { display: flex; width: 100%; align-items: center; gap: 12px; border: 0; border-top: 1px solid #f0f2f0; background: transparent; padding: 12px 0; cursor: pointer; text-align: left; }
 .account-menu > button:hover strong { color: var(--green); }
 .menu-icon { display: grid; width: 31px; height: 31px; flex: 0 0 auto; place-items: center; border-radius: 9px; background: #f1f6f2; color: var(--green); font-size: 13px; }
