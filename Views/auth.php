@@ -2,6 +2,7 @@
 $isRegister = $page === 'register';
 $title = $isRegister ? 'Create a resident account' : 'Sign in to your account';
 $propertyLotsByBlock = property_lots_by_block();
+$reservedHomeownerAddresses ??= [];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -70,7 +71,7 @@ $propertyLotsByBlock = property_lots_by_block();
                     <div class="auth-form-address-row">
                         <div class="auth-form-address-field">
                             <label for="block-no">Block</label>
-                            <select id="block-no" name="block_no" required data-lots="<?= e(json_encode($propertyLotsByBlock, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>">
+                            <select id="block-no" name="block_no" required data-lots="<?= e(json_encode($propertyLotsByBlock, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>" data-reserved-addresses="<?= e(json_encode($reservedHomeownerAddresses, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT)) ?>">
                                 <option value="">Select a block</option>
                                 <?php foreach ($propertyLotsByBlock as $blockNo => $lotNumbers): ?>
                                     <option value="<?= (int) $blockNo ?>">Block <?= (int) $blockNo ?></option>
@@ -84,6 +85,7 @@ $propertyLotsByBlock = property_lots_by_block();
                             </select>
                         </div>
                     </div>
+                    <p class="auth-field-hint">Homeowner registrations reserve the selected lot. Tenant accounts can still use the same address.</p>
                 <?php endif; ?>
                 <label for="password">Password</label>
                 <input id="password" name="password" type="password" minlength="<?= $isRegister ? '10' : '1' ?>" maxlength="200" autocomplete="<?= $isRegister ? 'new-password' : 'current-password' ?>" placeholder="<?= $isRegister ? 'At least 10 characters' : 'Enter your password' ?>" required>
@@ -110,19 +112,28 @@ $propertyLotsByBlock = property_lots_by_block();
                 if (!occupancyType || !proofSection || !proofInput || !blockSelect || !lotSelect) return;
 
                 const lotsByBlock = JSON.parse(blockSelect.dataset.lots);
+                const reservedAddresses = JSON.parse(blockSelect.dataset.reservedAddresses);
                 const updateOwnershipProof = () => {
                     const isHomeowner = occupancyType.value === 'homeowner';
                     proofSection.classList.toggle('hidden', !isHomeowner);
                     proofInput.required = isHomeowner;
                     if (!isHomeowner) proofInput.value = '';
                 };
-                occupancyType.addEventListener('change', updateOwnershipProof);
-                blockSelect.addEventListener('change', () => {
-                    const lots = lotsByBlock[blockSelect.value] || [];
+                const updateLots = () => {
+                    const block = blockSelect.value;
+                    const lots = lotsByBlock[block] || [];
+                    const availableLots = occupancyType.value === 'homeowner'
+                        ? lots.filter((lot) => !reservedAddresses.includes(`Block ${block}, Lot ${lot}`))
+                        : lots;
                     lotSelect.replaceChildren(new Option('Select a lot', ''));
-                    lots.forEach((lot) => lotSelect.add(new Option(`Lot ${lot}`, String(lot))));
-                    lotSelect.disabled = lots.length === 0;
+                    availableLots.forEach((lot) => lotSelect.add(new Option(`Lot ${lot}`, String(lot))));
+                    lotSelect.disabled = availableLots.length === 0;
+                };
+                occupancyType.addEventListener('change', () => {
+                    updateOwnershipProof();
+                    updateLots();
                 });
+                blockSelect.addEventListener('change', updateLots);
                 updateOwnershipProof();
             })();
         </script>

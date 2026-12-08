@@ -67,6 +67,10 @@ final class AuthController
             flash('error', 'An account already uses that email address.');
             redirect_to('index.php?action=register');
         }
+        if ($occupancyType === 'homeowner' && $this->users->homeownerAddressTaken($houseNo)) {
+            flash('error', 'That lot is already reserved by another homeowner. Please select a different lot.');
+            redirect_to('index.php?action=register');
+        }
 
         $ownershipProof = null;
         $ownershipProofName = null;
@@ -104,6 +108,10 @@ final class AuthController
                 $ownershipProof,
                 $ownershipProofName
             );
+        } catch (DomainException $exception) {
+            $this->removeRegistrationProof($ownershipProof);
+            flash('error', $exception->getMessage());
+            redirect_to('index.php?action=register');
         } catch (PDOException $exception) {
             $this->removeRegistrationProof($ownershipProof);
             if (($exception->errorInfo[0] ?? null) === '23000') {
@@ -128,9 +136,9 @@ final class AuthController
 
         $blockNumber = (int) $blockNo;
         $lotNumber = (int) $lotNo;
-        $availableLots = property_lots_by_block()[$blockNumber] ?? [];
+        $lots = property_lots_by_block()[$blockNumber] ?? [];
 
-        if (!in_array($lotNumber, $availableLots, true)
+        if (!in_array($lotNumber, $lots, true)
             || $blockNo !== (string) $blockNumber
             || $lotNo !== (string) $lotNumber) {
             return null;

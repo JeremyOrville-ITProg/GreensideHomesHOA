@@ -47,27 +47,73 @@ final class UserRepository
             throw new InvalidArgumentException('Invalid account type.');
         }
 
-        $statement = $this->db->prepare(
-            "INSERT INTO users (
-                full_name, email, password_hash, phone, house_no, role,
-                occupancy_type, ownership_proof, ownership_proof_name, status
-             ) VALUES (
-                :full_name, :email, :password_hash, :phone, :house_no, 'resident',
-                :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
-             )"
-        );
-        $statement->execute([
-            'full_name' => trim($fullName),
-            'email' => mb_strtolower(trim($email)),
-            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-            'phone' => trim($phone) !== '' ? trim($phone) : null,
-            'house_no' => trim($houseNo),
-            'occupancy_type' => $occupancyType,
-            'ownership_proof' => $ownershipProof,
-            'ownership_proof_name' => $ownershipProofName,
-        ]);
+        $lockName = null;
+        if ($occupancyType === 'homeowner') {
+            $lockName = 'greenside-homeowner-' . substr(hash('sha256', trim($houseNo)), 0, 40);
+            $lock = $this->db->prepare('SELECT GET_LOCK(:lock_name, 10)');
+            $lock->execute(['lock_name' => $lockName]);
+            if ((int) $lock->fetchColumn() !== 1) {
+                throw new RuntimeException('Could not reserve this lot right now. Please try again.');
+            }
+        }
 
-        return (int) $this->db->lastInsertId();
+        try {
+            if ($occupancyType === 'homeowner' && $this->homeownerAddressTaken($houseNo)) {
+                throw new DomainException(
+                    'That lot is already reserved by another homeowner. Please select a different lot.'
+                );
+            }
+
+            $statement = $this->db->prepare(
+                "INSERT INTO users (
+                    full_name, email, password_hash, phone, house_no, role,
+                    occupancy_type, ownership_proof, ownership_proof_name, status
+                 ) VALUES (
+                    :full_name, :email, :password_hash, :phone, :house_no, 'resident',
+                    :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
+                 )"
+            );
+            $statement->execute([
+                'full_name' => trim($fullName),
+                'email' => mb_strtolower(trim($email)),
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                'phone' => trim($phone) !== '' ? trim($phone) : null,
+                'house_no' => trim($houseNo),
+                'occupancy_type' => $occupancyType,
+                'ownership_proof' => $ownershipProof,
+                'ownership_proof_name' => $ownershipProofName,
+            ]);
+
+            return (int) $this->db->lastInsertId();
+        } finally {
+            if ($lockName !== null) {
+                $releaseLock = $this->db->prepare('SELECT RELEASE_LOCK(:lock_name)');
+                $releaseLock->execute(['lock_name' => $lockName]);
+            }
+        }
+    }
+
+    public function reservedHomeownerAddresses(): array
+    {
+        return $this->db->query(
+            "SELECT house_no FROM users
+             WHERE role = 'resident' AND occupancy_type = 'homeowner'
+               AND status IN ('pending', 'approved')
+               AND house_no IS NOT NULL AND house_no <> ''"
+        )->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    public function homeownerAddressTaken(string $houseNo): bool
+    {
+        $statement = $this->db->prepare(
+            "SELECT 1 FROM users
+             WHERE role = 'resident' AND occupancy_type = 'homeowner'
+               AND status IN ('pending', 'approved') AND house_no = :house_no
+             LIMIT 1"
+        );
+        $statement->execute(['house_no' => trim($houseNo)]);
+
+        return $statement->fetchColumn() !== false;
     }
 
     /* Functions for setting resident approval status*/

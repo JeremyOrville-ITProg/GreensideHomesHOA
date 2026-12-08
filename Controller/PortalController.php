@@ -84,6 +84,9 @@ final class PortalController
             redirect_to('index.php');
         }
 
+        $reservedHomeownerAddresses = $page === 'register'
+            ? $this->users->reservedHomeownerAddresses()
+            : [];
         $flashMessage = consume_flash();
         require __DIR__ . '/../Views/auth.php';
     }
