@@ -93,11 +93,54 @@
         return data;
     };
 
+    const reportTablist = document.querySelector('[data-admin-report-tabs]');
+    if (reportTablist) {
+        const reportTabs = Array.from(reportTablist.querySelectorAll('[role="tab"]'));
+        const selectReportTab = (selectedTab, focus = false) => {
+            const panelId = selectedTab.getAttribute('aria-controls');
+            reportTabs.forEach((tab) => {
+                const active = tab === selectedTab;
+                tab.setAttribute('aria-selected', String(active));
+                tab.tabIndex = active ? 0 : -1;
+            });
+            document.querySelectorAll('[data-report-panel]').forEach((panel) => {
+                panel.hidden = panel.id !== panelId;
+            });
+            if (focus) selectedTab.focus();
+        };
+
+        reportTablist.addEventListener('click', (event) => {
+            const tab = event.target.closest('[role="tab"]');
+            if (tab && reportTabs.includes(tab)) selectReportTab(tab);
+        });
+        reportTablist.addEventListener('keydown', (event) => {
+            const currentTab = event.target.closest('[role="tab"]');
+            const currentIndex = reportTabs.indexOf(currentTab);
+            if (currentIndex === -1) return;
+
+            let nextIndex = currentIndex;
+            if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % reportTabs.length;
+            else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + reportTabs.length) % reportTabs.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = reportTabs.length - 1;
+            else return;
+
+            event.preventDefault();
+            selectReportTab(reportTabs[nextIndex], true);
+        });
+    }
+
     const postList = document.getElementById('post-list');
     const postDialog = document.getElementById('post-detail-dialog');
     const postDialogContent = document.getElementById('post-detail-content');
+    const managementDialog = document.getElementById('post-management-dialog');
+    const managementDialogContent = document.getElementById('post-management-dialog-content');
+    const managementPostTitle = document.getElementById('post-management-post-title');
     let expandedPost = null;
     let postPlaceholder = null;
+    let managedPostDetails = null;
+    let managementPlaceholder = null;
+    let managementReturnFocus = null;
 
     const openPostDetails = (postCard) => {
         if (!postDialog || !postDialogContent || !postCard || postDialog.open) return;
@@ -134,6 +177,35 @@
         postCard.focus();
     };
 
+    const openPostManagement = (details) => {
+        if (!managementDialog || !managementDialogContent || !details || managementDialog.open) return;
+
+        const postCard = details.closest('.post-card');
+        managementPlaceholder = document.createComment('post-management-placeholder');
+        details.before(managementPlaceholder);
+        managedPostDetails = details;
+        managementReturnFocus = details.querySelector('summary');
+        details.open = true;
+        if (managementPostTitle) managementPostTitle.textContent = postCard?.querySelector('h3')?.textContent?.trim() || '';
+        managementDialogContent.append(details);
+        managementDialog.showModal();
+        managementDialog.querySelector('[data-manage-post-close]')?.focus();
+    };
+
+    const closePostManagement = () => {
+        if (!managementDialog?.open || !managedPostDetails) return;
+
+        const details = managedPostDetails;
+        details.open = false;
+        if (managementPlaceholder?.parentNode) managementPlaceholder.replaceWith(details);
+        managementDialog.close();
+        managedPostDetails = null;
+        managementPlaceholder = null;
+        managementPostTitle?.replaceChildren();
+        managementReturnFocus?.focus();
+        managementReturnFocus = null;
+    };
+
     postList?.addEventListener('click', (event) => {
         const postCard = event.target.closest('.post-card');
         if (!postCard) return;
@@ -145,12 +217,17 @@
         const managementSummary = event.target.closest('.post-management > summary');
         if (managementSummary) {
             event.preventDefault();
-            openPostDetails(postCard);
-            managementSummary.parentElement.open = true;
+            openPostManagement(managementSummary.parentElement);
             return;
         }
         if (event.target.closest('button, a, input, textarea, select, summary, form')) return;
         openPostDetails(postCard);
+    });
+    postDialog?.addEventListener('click', (event) => {
+        const managementSummary = event.target.closest('.post-management > summary');
+        if (!managementSummary) return;
+        event.preventDefault();
+        openPostManagement(managementSummary.parentElement);
     });
     postList?.addEventListener('keydown', (event) => {
         const postCard = event.target.closest('.post-card');
@@ -164,6 +241,15 @@
     postDialog?.addEventListener('cancel', (event) => {
         event.preventDefault();
         closePostDetails();
+    });
+    managementDialog?.addEventListener('click', (event) => {
+        if (event.target === managementDialog || event.target.closest('[data-manage-post-close]')) {
+            closePostManagement();
+        }
+    });
+    managementDialog?.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        closePostManagement();
     });
     document.addEventListener('click', (event) => {
         if (event.target.closest('[data-post-close]')) closePostDetails();
@@ -187,6 +273,18 @@
             document.getElementById('filtered-empty-feed')?.classList.toggle('hidden', posts.length === 0 || visible !== 0);
         });
     });
+
+    const linkedPostId = new URLSearchParams(window.location.search).get('post');
+    const linkedPost = linkedPostId ? document.getElementById(`post-${linkedPostId}`) : null;
+    if (linkedPost && postList?.contains(linkedPost)) {
+        const categoryFilter = [...document.querySelectorAll('[data-feed-filter]')]
+            .find((button) => button.dataset.feedFilter === linkedPost.dataset.category);
+        (categoryFilter || document.querySelector('[data-feed-filter="all"]'))?.click();
+        requestAnimationFrame(() => {
+            linkedPost.scrollIntoView({ block: 'center' });
+            openPostDetails(linkedPost);
+        });
+    }
 
     // Keep only one post's comment thread open at a time.
     document.addEventListener('click', (event) => {
@@ -298,8 +396,10 @@
 
     document.querySelectorAll('[data-notification-id]').forEach((notification) => {
         notification.dataset.read = notification.classList.contains('unread') ? '0' : '1';
-        notification.addEventListener('click', async () => {
+        notification.addEventListener('click', async (event) => {
+            const relatedLink = event.target.closest('a.alert-item-link');
             if (notification.dataset.read === '1') return;
+            if (relatedLink) event.preventDefault();
             try {
                 await request('notification-read', {
                     notification_id: notification.dataset.notificationId
@@ -310,6 +410,8 @@
                 updateUnreadCount(-1);
             } catch (error) {
                 toast(error.message);
+            } finally {
+                if (relatedLink) window.location.assign(relatedLink.href);
             }
         });
     });
@@ -363,7 +465,7 @@
         });
     });
     document.querySelector('[data-close-payment]')?.addEventListener('click', () => dialog?.close());
-    document.getElementById('paymongo-checkout-button')?.addEventListener('click', async (event) => {
+    document.getElementById('demo-checkout-button')?.addEventListener('click', async (event) => {
         const button = event.currentTarget;
         const feeId = document.getElementById('proof-fee-id')?.value;
         if (!feeId) {
@@ -372,8 +474,10 @@
         }
         button.disabled = true;
         try {
-            const result = await request('paymongo-checkout', { fee_id: feeId });
-            window.location.assign(result.checkout_url);
+            const result = await request('demo-payment', { fee_id: feeId });
+            toast(`${result.message} Reference: ${result.reference_no}.`);
+            dialog?.close();
+            window.setTimeout(() => window.location.reload(), 1200);
         } catch (error) {
             toast(error.message);
             button.disabled = false;
@@ -638,8 +742,9 @@
             });
 
             const applyMapScale = () => {
-                svg.style.width = `${1191 * mapScale}px`;
+                svg.style.width = mapScale === 1 ? '100%' : `${mapCanvas.clientWidth * mapScale}px`;
             };
+            window.addEventListener('resize', applyMapScale);
             document.getElementById('map-zoom-in')?.addEventListener('click', () => {
                 mapScale = Math.min(2.5, +(mapScale + 0.25).toFixed(2));
                 applyMapScale();

@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS posts (
   post_image VARCHAR(512) NULL,
   category ENUM('concern', 'question', 'suggestion') NOT NULL,
   status ENUM('open', 'in_progress', 'resolved') NOT NULL DEFAULT 'open',
+  assigned_admin_id BIGINT UNSIGNED NULL,
+  due_date DATE NULL,
   is_announcement BOOLEAN NOT NULL DEFAULT FALSE,
   is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
   is_archived BOOLEAN NOT NULL DEFAULT FALSE,
@@ -125,13 +127,40 @@ CREATE TABLE IF NOT EXISTS posts (
   KEY idx_posts_feed (is_announcement, is_pinned, created_at),
   KEY idx_posts_category_status_created (category, status, created_at),
   KEY idx_posts_user_created (user_id, created_at),
+  KEY idx_posts_assigned_status_due (assigned_admin_id, status, due_date),
   CONSTRAINT fk_posts_user
     FOREIGN KEY (user_id) REFERENCES users (id)
-    ON UPDATE CASCADE ON DELETE RESTRICT
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_posts_assigned_admin
+    FOREIGN KEY (assigned_admin_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 ALTER TABLE posts
   ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS assigned_admin_id BIGINT UNSIGNED NULL;
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS due_date DATE NULL;
+
+CREATE TABLE IF NOT EXISTS post_activity (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  post_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  activity_type ENUM('status', 'assignment', 'due_date', 'note') NOT NULL,
+  old_value VARCHAR(255) NULL,
+  new_value VARCHAR(255) NULL,
+  message TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_post_activity_post_created (post_id, created_at),
+  CONSTRAINT fk_post_activity_post
+    FOREIGN KEY (post_id) REFERENCES posts (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_post_activity_user
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
 
 
 CREATE TABLE IF NOT EXISTS comments (
@@ -174,7 +203,7 @@ ALTER TABLE reactions
 CREATE TABLE IF NOT EXISTS notifications (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id BIGINT UNSIGNED NOT NULL,
-  type ENUM('announcement', 'reply', 'payment', 'reminder', 'reaction') NOT NULL,
+  type ENUM('announcement', 'reply', 'payment', 'reminder', 'reaction', 'request_update') NOT NULL,
   message VARCHAR(500) NOT NULL,
   link VARCHAR(512) NULL,
   is_read BOOLEAN NOT NULL DEFAULT FALSE,
@@ -187,4 +216,4 @@ CREATE TABLE IF NOT EXISTS notifications (
 ) ENGINE=InnoDB;
 
 ALTER TABLE notifications
-  MODIFY COLUMN type ENUM('announcement', 'reply', 'payment', 'reminder', 'reaction') NOT NULL;
+  MODIFY COLUMN type ENUM('announcement', 'reply', 'payment', 'reminder', 'reaction', 'request_update') NOT NULL;

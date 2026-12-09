@@ -10,7 +10,8 @@ only shows a note because browsers do not execute PHP from `file://`.
 2. Import `Model/schema.sql` into MySQL if you have not already imported it.
    The script creates the `greenside_hoa` database and its tables. When the
    app connects to an existing database, it adds any missing registration
-   columns automatically; existing accounts default to homeowner.
+   columns automatically; existing accounts default to homeowner. Re-import
+   the updated schema after updates that add database-backed features.
 3. Double-click `start_portal.bat`. It starts PHP's built-in development
    server and opens the portal at `http://127.0.0.1:8080/`. Keep its console
    window open for as long as you want the portal available; press Ctrl+C in
@@ -60,6 +61,8 @@ direct web access to application source and private upload directories.
 - Resident registration, administrator approval, and password-hash sign-in.
 - Community posts with owner/admin editing and archiving, one reaction per
   user/post, and administrator announcements with resident notifications.
+- Community request tracking with administrator assignment, target dates,
+  status history, update notes, and notifications for residents and assignees.
 - Fee creation, private receipt submission, payment verification, expense
   recording, payment history, and notifications.
 - Role checks, CSRF validation, PDO prepared statements, file type and size
@@ -67,31 +70,21 @@ direct web access to application source and private upload directories.
 
 Resident registrations remain pending until an administrator approves them.
 Administrators can manage fees, expenses, payment reviews, resident approvals,
-and publish announcements.
+community requests, and publish announcements.
+Residents can open a community post to review its request status and activity
+history. Administrators can open **Request tracking** from the admin navigation
+or the community board; **Manage Post** opens in a dedicated dialog.
 
-## PayMongo testing environment
+## Capstone payment demo
 
-1. Create a PayMongo account and open the Developers section in Test mode.
-2. Copy `.env.example` to `.env` and set `PAYMONGO_SECRET_KEY` to a test secret key beginning with `sk_test_`.
-3. Start the portal on port 8080:
+The resident bill dialog's **Submit demo payment** button creates a pending
+simulated payment without contacting PayMongo or charging money. It adds a
+`DEMO` reference to payment history and appears in the administrator's payment
+review queue. Demo payments are excluded from verified collection totals.
+Existing simulated demo payments that were marked verified are reset to
+pending on the next database connection. The receipt-upload workflow remains
+available for payments made outside the portal.
 
-   ```sh
-   ./start_portal.sh
-   ```
-
-4. Expose the local server for webhook delivery, for example with ngrok:
-
-   ```sh
-   ngrok http 8080
-   ```
-
-5. In PayMongo Developer settings, create a webhook for `checkout_session.payment.paid`, using:
-
-   ```text
-   https://YOUR-PUBLIC-TUNNEL/index.php?action=paymongo-webhook
-   ```
-
-6. Copy the webhook signing secret into `.env` as `PAYMONGO_WEBHOOK_SECRET`, then restart the PHP server.
-7. Open a bill in the resident portal, choose **Pay with PayMongo (Test)**, and complete the hosted checkout using PayMongo sandbox details.
-
-Keep test and live keys separate. Never commit `.env`, live secret keys, or webhook secrets.
+This simulation is for capstone demonstrations only and must not be used to
+record real payments. A real deployment requires a verified payment provider
+or administrator-reviewed proof of payment.

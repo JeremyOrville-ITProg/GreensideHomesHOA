@@ -61,6 +61,7 @@ final class Database
 
         self::ensureRegistrationColumns(self::$connection);
         self::ensurePayMongoColumns(self::$connection);
+        self::ensureDemoPaymentsAwaitReview(self::$connection);
         SubdivisionRepository::syncInventory(self::$connection);
         self::ensureSubdivisionLotRelation(self::$connection);
 
@@ -171,5 +172,17 @@ final class Database
         if ($index === false) {
             $db->exec("CREATE INDEX idx_payments_provider_ref ON payments (provider_ref)");
         }
+    }
+
+    private static function ensureDemoPaymentsAwaitReview(PDO $db): void
+    {
+        $statement = $db->prepare(
+            "UPDATE payments
+             SET status = 'pending', verified_by = NULL, verified_at = NULL,
+                 remarks = 'Demo payment submitted for admin review. No money was charged.'
+             WHERE provider = 'demo' AND status = 'verified'
+               AND remarks = 'Demo only. No money was charged.'"
+        );
+        $statement->execute();
     }
 }

@@ -72,6 +72,10 @@ final class PortalController
             $this->showReceipt();
             return;
         }
+        if ($action === 'post-image' && $method === 'GET') {
+            $this->showPostImage();
+            return;
+        }
         if ($action === 'ownership-proof' && $method === 'GET') {
             $this->showOwnershipProof();
             return;
@@ -160,6 +164,7 @@ final class PortalController
                 'expenses',
                 'subdivision-map',
                 'resident-requests',
+                'community-requests',
                 'overview',
             ];
             if (!in_array($adminSection, $allowedAdminSections, true)) {
@@ -168,7 +173,10 @@ final class PortalController
             }
         }
 
-        $posts = $this->portal->posts();
+        $requestedPostId = filter_var($_GET['post'] ?? null, FILTER_VALIDATE_INT);
+        $posts = $this->portal->posts(
+            is_int($requestedPostId) && $requestedPostId > 0 ? $requestedPostId : null
+        );
         $postIds = array_map(static fn(array $post): int => (int) $post['id'], $posts);
         // Community comments: load the comment threads for the visible posts.
         $commentsByPost = $this->portal->commentsForPosts($postIds);
@@ -185,7 +193,6 @@ final class PortalController
 
         /*Retrieving data from database for Analytics */
         $pendingResidents = $this->canManageResidents($user) ? $this->users->pendingResidents() : [];
-        $approvedResidents = $this->canManageResidents($user) ? $this->users->approvedResidents() : 0;
         $pendingTenants = $this->canManageTenants($user)
             ? $this->users->pendingTenantsForHomeowner((int) $user['id'])
             : [];
@@ -197,6 +204,25 @@ final class PortalController
         $expenses = $this->canManageExpenses($user) ? $this->portal->expenses() : [];
         $announcements = $adminSection === 'announcements' && $user['role'] === 'admin'
             ? $this->portal->announcements()
+            : [];
+        $communityRequests = $page === 'admin' && $adminSection === 'community-requests'
+            && $user['role'] === 'admin'
+            ? $this->portal->communityRequests()
+            : [];
+        $adminAssignees = $page === 'admin' && $adminSection === 'community-requests'
+            && $user['role'] === 'admin'
+            ? $this->portal->adminUsers()
+            : [];
+        $activityPostIds = array_values(array_unique(array_merge(
+            $postIds,
+            array_map(
+                static fn(array $request): int => (int) $request['id'],
+                $communityRequests
+            )
+        )));
+        $postActivityByPost = $this->portal->postActivityForPosts($activityPostIds);
+        $adminReport = $page === 'admin' && $adminSection === 'overview' && $user['role'] === 'admin'
+            ? $this->portal->adminOverviewReport()
             : [];
         $flashMessage = consume_flash();
 
@@ -220,7 +246,28 @@ final class PortalController
                     flash('error', 'Enter a post title and message and choose a valid category.');
                     redirect_to('index.php?page=create');
                 }
-                $this->portal->createPost($userId, $title, $body, $category);
+                try {
+                    $imagePath = store_private_upload(
+                        $_FILES['post_image'] ?? [],
+                        'posts',
+                        false,
+                        true
+                    );
+                } catch (DomainException $exception) {
+                    flash('error', $exception->getMessage());
+                    redirect_to('index.php?page=create');
+                }
+                try {
+                    $this->portal->createPost($userId, $title, $body, $category, $imagePath);
+                } catch (Throwable $exception) {
+                    if ($imagePath !== null) {
+                        $uploadedFile = __DIR__ . '/../storage/' . $imagePath;
+                        if (is_file($uploadedFile) && !unlink($uploadedFile)) {
+                            error_log('Community post image cleanup failed after post creation error.');
+                        }
+                    }
+                    throw $exception;
+                }
                 flash('success', 'Your post was shared with the community.');
                 redirect_to('index.php?page=home');
 
@@ -264,6 +311,53 @@ final class PortalController
                 flash('success', 'The post was archived, not deleted.');
                 redirect_to('index.php?page=home');
 
+            case 'update-community-request':
+                $this->requireRole(['admin']);
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                $statusInput = $_POST['status'] ?? null;
+                $assigneeValue = $_POST['assigned_admin_id'] ?? null;
+                $dueDateValue = $_POST['due_date'] ?? null;
+                $noteValue = $_POST['note'] ?? null;
+                if (!is_string($statusInput) || !is_string($assigneeValue)
+                    || !is_string($dueDateValue) || !is_string($noteValue)) {
+                    flash('error', 'Enter a valid request status, administrator, due date, and update note.');
+                    redirect_to('index.php?page=admin&section=community-requests');
+                }
+                $status = $statusInput;
+                $assigneeInput = trim($assigneeValue);
+                $assignedAdminId = $assigneeInput === ''
+                    ? null
+                    : filter_var($assigneeInput, FILTER_VALIDATE_INT);
+                $dueDateInput = trim($dueDateValue);
+                $dueDate = $dueDateInput !== '' ? $dueDateInput : null;
+                $note = trim($noteValue);
+                if (!$postId || !in_array($status, ['open', 'in_progress', 'resolved'], true)
+                    || ($assigneeInput !== '' && (!$assignedAdminId || !is_int($assignedAdminId)))
+                    || ($dueDate !== null && !$this->validDate($dueDate))
+                    || mb_strlen($note) > 2000) {
+                    flash('error', 'Enter a valid request status, administrator, due date, and update note.');
+                    redirect_to('index.php?page=admin&section=community-requests');
+                }
+                try {
+                    $updated = $this->portal->updateCommunityRequest(
+                        (int) $postId,
+                        $userId,
+                        $status,
+                        $assignedAdminId,
+                        $dueDate,
+                        $note
+                    );
+                } catch (DomainException $exception) {
+                    flash('error', $exception->getMessage());
+                    redirect_to('index.php?page=admin&section=community-requests');
+                }
+                if (!$updated) {
+                    flash('error', 'That request is unavailable.');
+                    redirect_to('index.php?page=admin&section=community-requests');
+                }
+                flash('success', 'The community request was updated.');
+                redirect_to('index.php?page=admin&section=community-requests');
+
             case 'create-announcement':
                 $this->requireRole(['admin']);
                 $title = trim((string) ($_POST['title'] ?? ''));
@@ -302,6 +396,22 @@ final class PortalController
                 }
                 flash('success', 'Payment proof submitted and is waiting for admin review.');
                 redirect_to('index.php?page=bills');
+
+            case 'demo-payment':
+                $feeId = filter_var($_POST['fee_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$feeId) {
+                    json_response(['success' => false, 'message' => 'Choose a valid bill.'], 422);
+                }
+                try {
+                    $payment = $this->portal->createDemoPayment($userId, (int) $feeId);
+                } catch (DomainException $exception) {
+                    json_response(['success' => false, 'message' => $exception->getMessage()], 409);
+                }
+                json_response([
+                    'success' => true,
+                    'reference_no' => $payment['reference_no'],
+                    'message' => 'Demo payment submitted for admin review. No money was charged.',
+                ]);
 
             case 'create-fee':
                 $this->requireRole(['admin']);
@@ -542,6 +652,39 @@ final class PortalController
         header('Content-Type: ' . $mime);
         header('Content-Length: ' . (string) filesize($path));
         header('Content-Disposition: inline; filename="payment-receipt"');
+        header('X-Content-Type-Options: nosniff');
+        readfile($path);
+        exit;
+    }
+
+    private function showPostImage(): never
+    {
+        $postId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        $imagePath = $postId ? $this->portal->postImagePath((int) $postId) : null;
+        if ($imagePath === null
+            || !preg_match('#\Aposts/[a-f0-9]{48}\.(?:jpg|png|webp)\z#D', $imagePath)) {
+            http_response_code(404);
+            exit('Post image not found.');
+        }
+
+        $storage = realpath(__DIR__ . '/../storage');
+        $path = realpath(__DIR__ . '/../storage/' . $imagePath);
+        if ($path === false || $storage === false
+            || !str_starts_with($path, $storage . DIRECTORY_SEPARATOR)
+            || !is_file($path)) {
+            http_response_code(404);
+            exit('Post image not found.');
+        }
+
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($path);
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            http_response_code(415);
+            exit('Unsupported post image type.');
+        }
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . (string) filesize($path));
+        header('Content-Disposition: inline; filename="community-post-image"');
+        header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
         readfile($path);
         exit;

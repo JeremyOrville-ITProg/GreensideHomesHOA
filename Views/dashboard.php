@@ -35,6 +35,9 @@ if (!isset($reactedPostIds) || !is_array($reactedPostIds)) {
 if (!isset($userReactions) || !is_array($userReactions)) {
     $userReactions = [];
 }
+if (!isset($postActivityByPost) || !is_array($postActivityByPost)) {
+    $postActivityByPost = [];
+}
 if (!isset($pendingResidents) || !is_array($pendingResidents)) {
     $pendingResidents = [];
 }
@@ -106,6 +109,7 @@ $activePageTitle = [
 ][$page];
 $adminSectionLinks = [
     'overview' => 'Overview',
+    'community-requests' => 'Request tracking',
     'announcements' => 'Announcements',
     'fees-payments' => 'Fees & payments',
     'expenses' => 'Expenses',
@@ -159,6 +163,13 @@ $accountTypeLabel = $user['role'] === 'admin'
             <?php endif; ?>
         </nav>
         <div class="sidebar-bottom">
+            <form class="sidebar-logout-form" method="post" action="index.php?action=logout">
+                <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                <button class="sidebar-logout-button" type="submit">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg>
+                    <span>Log out</span>
+                </button>
+            </form>
             <button class="resident-mini" type="button" data-page="profile">
                 <span class="avatar avatar-small"><?= e($initials($user['full_name'])) ?></span>
                 <span class="resident-mini-copy"><strong><?= e($user['full_name']) ?></strong><small><?= e($user['house_no'] ?: ucfirst($user['role'])) ?></small></span>
@@ -229,7 +240,7 @@ $accountTypeLabel = $user['role'] === 'admin'
                                     <div class="post-heading">
                                         <span class="avatar <?= $announcement ? 'avatar-admin' : '' ?>"><?= e($initials($post['full_name'])) ?></span>
                                         <div class="post-author"><strong><?= e($post['full_name']) ?></strong><span><?= e($post['house_no'] ?: 'Greenside resident') ?> · <?= e($relativeTime($post['created_at'])) ?></span></div>
-                                        <?php if (!$announcement && $post['status'] !== 'open'): ?>
+                                        <?php if (!$announcement): ?>
                                             <span class="post-tag <?= $statusClass ?>"><?= e(str_replace('_', ' ', ucfirst($post['status']))) ?></span>
                                         <?php endif; ?>
 
@@ -268,6 +279,32 @@ $accountTypeLabel = $user['role'] === 'admin'
                                     <p class="post-copy"><?= nl2br(e($post['body'])) ?></p>
                                     <?php if ($post['post_image']): ?>
                                         <a class="post-image-link" href="<?= e($post['post_image']) ?>" target="_blank" rel="noopener">View attached image</a>
+                                    <?php endif; ?>
+                                    <?php if (!$announcement): ?>
+                                        <?php if (!empty($post['assigned_admin_name']) || !empty($post['due_date'])): ?>
+                                            <div class="request-meta">
+                                                <?php if (!empty($post['assigned_admin_name'])): ?><span>Assigned to <?= e($post['assigned_admin_name']) ?></span><?php endif; ?>
+                                                <?php if (!empty($post['due_date'])): ?><span>Target date <?= e(date('M j, Y', strtotime($post['due_date']))) ?></span><?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <section class="request-activity" aria-label="Request-to-resolution activity">
+                                            <h4>Request tracking</h4>
+                                            <div class="request-activity-item"><strong>Request submitted</strong><small><?= e(date('M j, Y · g:i a', strtotime($post['created_at']))) ?></small></div>
+                                            <?php foreach (($postActivityByPost[$postId] ?? []) as $activity): ?>
+                                                <?php
+                                                    $activityMessage = $activity['message'];
+                                                    if ($activity['activity_type'] === 'status') {
+                                                        $oldStatus = ucfirst(str_replace('_', ' ', (string) $activity['old_value']));
+                                                        $newStatus = ucfirst(str_replace('_', ' ', (string) $activity['new_value']));
+                                                        $activityMessage = 'Status changed from ' . $oldStatus . ' to ' . $newStatus . '.';
+                                                    }
+                                                ?>
+                                                <div class="request-activity-item">
+                                                    <strong><?= e($activityMessage) ?></strong>
+                                                    <small><?= e($activity['full_name']) ?> · <?= e(date('M j, Y · g:i a', strtotime($activity['created_at']))) ?></small>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </section>
                                     <?php endif; ?>
                                     <div class="post-footer">
                                         <?php
@@ -310,6 +347,9 @@ $accountTypeLabel = $user['role'] === 'admin'
                     </div>
                     <aside class="community-sidebar" aria-label="Community board tools">
                         <button class="button button-primary community-create-post" type="button" data-page="create">Create post</button>
+                        <?php if ($user['role'] === 'admin'): ?>
+                            <a class="button button-outline community-create-post" href="index.php?page=admin&amp;section=community-requests">Request tracking</a>
+                        <?php endif; ?>
                         <section class="community-filter-card" aria-labelledby="community-filter-title">
                             <h3 id="community-filter-title">Filter</h3>
                             <div class="feed-filter-options" role="group" aria-label="Filter community posts">
@@ -324,6 +364,15 @@ $accountTypeLabel = $user['role'] === 'admin'
                 </div>
                 <dialog class="post-detail-dialog" id="post-detail-dialog" aria-label="Community post details">
                     <div id="post-detail-content"></div>
+                </dialog>
+                <dialog class="post-management-dialog" id="post-management-dialog" aria-labelledby="post-management-title">
+                    <section class="post-management-dialog-panel">
+                        <div class="post-management-dialog-heading">
+                            <div><p class="eyebrow">POST MANAGEMENT</p><h2 id="post-management-title">Manage post</h2><p id="post-management-post-title"></p></div>
+                            <button class="post-management-dialog-close" type="button" data-manage-post-close aria-label="Close post management">×</button>
+                        </div>
+                        <div id="post-management-dialog-content"></div>
+                    </section>
                 </dialog>
             </section>
 
@@ -366,8 +415,8 @@ $accountTypeLabel = $user['role'] === 'admin'
                         <section class="payment-history hidden" id="payment-history"><h2>Payment history</h2>
                             <?php if ($paymentHistory === []): ?><p class="empty-state">No payments submitted yet.</p><?php endif; ?>
                             <?php foreach ($paymentHistory as $payment): ?>
-                                <div class="history-row"><span><strong><?= e($payment['title']) ?></strong><small><?= e(date('M j, Y', strtotime($payment['created_at']))) ?> · <?= e($payment['method']) ?><?= $payment['reference_no'] ? ' · ' . e($payment['reference_no']) : '' ?></small></span>
-                                    <strong>₱<?= number_format((float) $payment['amount'], 2) ?></strong><span class="bill-status <?= $payment['status'] === 'verified' ? 'status-paid' : ($payment['status'] === 'rejected' ? 'status-overdue' : 'status-pending') ?>"><?= e(ucfirst($payment['status'])) ?></span>
+                                <div class="history-row"><span><strong><?= e($payment['title']) ?></strong><small><?= e(date('M j, Y', strtotime($payment['created_at']))) ?> · <?= e($payment['method']) ?><?= $payment['reference_no'] ? ' · ' . e($payment['reference_no']) : '' ?><?= $payment['provider'] === 'demo' ? ' · DEMO ONLY — NO MONEY CHARGED' : '' ?></small></span>
+                                    <strong>₱<?= number_format((float) $payment['amount'], 2) ?></strong><span class="bill-status <?= $payment['status'] === 'verified' ? 'status-paid' : ($payment['status'] === 'rejected' ? 'status-overdue' : 'status-pending') ?>"><?= e(($payment['provider'] === 'demo' ? 'Demo ' : '') . ucfirst($payment['status'])) ?></span>
                                     <?php if ($payment['proof_image']): ?><a href="index.php?action=receipt&amp;id=<?= (int) $payment['id'] ?>" target="_blank" rel="noopener">Receipt</a><?php endif; ?>
                                 </div>
                             <?php endforeach; ?>
@@ -500,14 +549,13 @@ $accountTypeLabel = $user['role'] === 'admin'
     </div>
 
     <dialog class="payment-dialog" id="payment-dialog" aria-labelledby="payment-dialog-title">
-        <div class="payment-dialog-header"><div><p class="eyebrow">BILL PAYMENT</p><h2 id="payment-dialog-title">File a payment</h2><p id="selected-bill-label"></p></div>
+        <div class="payment-dialog-header"><div><p class="eyebrow">BILL PAYMENT</p><h2 id="payment-dialog-title">Choose a payment option</h2><p id="selected-bill-label"></p></div>
             <button class="icon-close" type="button" data-close-payment aria-label="Close payment options">×</button></div>
         <form method="post" action="index.php?action=submit-payment" id="proof-form" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input id="proof-fee-id" type="hidden" name="fee_id">
-            <div class="payment-demo-note"><strong>PayMongo test checkout</strong><span>For sandbox testing, open a PayMongo checkout and use test GCash, Maya, or card details. No real money will be charged.</span></div>
-            <button class="button button-primary payment-next-button" id="paymongo-checkout-button" type="button">Pay with PayMongo (Test)</button>
+            <button class="button button-primary payment-next-button" id="demo-checkout-button" type="button">Submit demo payment</button>
             <hr>
-            <div class="payment-demo-note"><strong>Already paid?</strong><span>Submit your reference number and proof for admin review. To make the payment, use the payment channel provided by your HOA.</span></div>
+            <div class="payment-demo-note"><strong>Already paid outside the portal?</strong><span>Submit your reference number and proof for admin review using the payment channel provided by your HOA.</span></div>
             <label for="payment-method">Payment method</label><select id="payment-method" name="method" required><option value="">Choose a method</option><option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="e-wallet">E-wallet</option></select>
             <label for="reference-number">Payment reference number</label><input id="reference-number" name="reference_no" type="text" maxlength="150" placeholder="Enter your GCash or bank reference">
             <label for="receipt-file">Receipt or payment screenshot</label><input id="receipt-file" name="proof_image" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required>

@@ -28,7 +28,12 @@ function property_lots_by_block(): array
     return SubdivisionRepository::lotsByBlockFromCsv();
 }
 
-function store_private_upload(array $file, string $folder, bool $required): ?string
+function store_private_upload(
+    array $file,
+    string $folder,
+    bool $required,
+    bool $imagesOnly = false
+): ?string
 {
     if (!preg_match('/^[a-z0-9-]+$/', $folder)) {
         throw new LogicException('Invalid upload storage folder.');
@@ -54,8 +59,13 @@ function store_private_upload(array $file, string $folder, bool $required): ?str
         'image/webp' => 'webp',
         'application/pdf' => 'pdf',
     ];
-    if (!is_string($mime) || !isset($extensions[$mime])) {
-        throw new DomainException('Upload a JPG, PNG, WebP, or PDF file.');
+    if (!is_string($mime) || !isset($extensions[$mime])
+        || ($imagesOnly && !str_starts_with($mime, 'image/'))) {
+        throw new DomainException(
+            $imagesOnly
+                ? 'Upload a JPG, PNG, or WebP image.'
+                : 'Upload a JPG, PNG, WebP, or PDF file.'
+        );
     }
     if (str_starts_with($mime, 'image/')) {
         $image = getimagesize($file['tmp_name']);

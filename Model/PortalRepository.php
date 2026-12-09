@@ -8,10 +8,11 @@ final class PortalRepository
     }
 
     // Return active posts with their author and engagement counts.
-    public function posts(): array
+    public function posts(?int $includePostId = null): array
     {
-        return $this->db->query(
+        $statement = $this->db->prepare(
             'SELECT p.id, p.user_id, p.title, p.body, p.post_image, p.category, p.status,
+                    p.assigned_admin_id, p.due_date, assigned_admin.full_name AS assigned_admin_name,
                     p.is_announcement, p.is_pinned, p.created_at,
                     u.full_name, u.house_no,
                     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
@@ -20,10 +21,82 @@ final class PortalRepository
                     (SELECT COUNT(*) FROM reactions r WHERE r.post_id = p.id) AS reaction_count
              FROM posts p
              INNER JOIN users u ON u.id = p.user_id
+             LEFT JOIN users assigned_admin ON assigned_admin.id = p.assigned_admin_id
              WHERE u.status = \'approved\' AND p.is_archived = FALSE
-             ORDER BY p.is_pinned DESC, p.created_at DESC
+             ORDER BY (p.id = :include_post_id) DESC, p.is_pinned DESC, p.created_at DESC
              LIMIT 100'
+        );
+        $statement->execute(['include_post_id' => $includePostId]);
+
+        return $statement->fetchAll();
+    }
+
+    public function postImagePath(int $postId): ?string
+    {
+        $statement = $this->db->prepare(
+            "SELECT p.post_image
+             FROM posts p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE p.id = :id AND p.is_archived = FALSE
+               AND u.status = 'approved'
+             LIMIT 1"
+        );
+        $statement->execute(['id' => $postId]);
+        $path = $statement->fetchColumn();
+
+        return is_string($path) && $path !== '' ? $path : null;
+    }
+
+    public function adminUsers(): array
+    {
+        return $this->db->query(
+            "SELECT id, full_name FROM users
+             WHERE role = 'admin' AND status = 'approved'
+             ORDER BY full_name"
         )->fetchAll();
+    }
+
+    public function communityRequests(): array
+    {
+        return $this->db->query(
+            "SELECT p.id, p.user_id, p.title, p.body, p.post_image, p.category, p.status,
+                    p.assigned_admin_id, p.due_date, p.created_at,
+                    u.full_name, u.house_no,
+                    assigned_admin.full_name AS assigned_admin_name,
+                    (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+             FROM posts p
+             INNER JOIN users u ON u.id = p.user_id
+             LEFT JOIN users assigned_admin ON assigned_admin.id = p.assigned_admin_id
+             WHERE p.is_announcement = FALSE AND p.is_archived = FALSE
+               AND u.status = 'approved'
+             ORDER BY FIELD(p.status, 'open', 'in_progress', 'resolved'), p.created_at DESC
+             LIMIT 100"
+        )->fetchAll();
+    }
+
+    public function postActivityForPosts(array $postIds): array
+    {
+        if ($postIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($postIds), '?'));
+        $statement = $this->db->prepare(
+            "SELECT a.id, a.post_id, a.activity_type, a.old_value, a.new_value,
+                    a.message, a.created_at, u.full_name
+             FROM post_activity a
+             INNER JOIN users u ON u.id = a.user_id
+             WHERE a.post_id IN ($placeholders)
+             ORDER BY a.created_at ASC, a.id ASC"
+        );
+        $statement->execute($postIds);
+        $activity = [];
+
+        foreach ($statement->fetchAll() as $item) {
+            $activity[(int) $item['post_id']][] = $item;
+        }
+
+        return $activity;
     }
 
     public function announcements(): array
@@ -36,6 +109,114 @@ final class PortalRepository
              WHERE p.is_announcement = TRUE
              ORDER BY p.created_at DESC, p.id DESC'
         )->fetchAll();
+    }
+
+    public function adminOverviewReport(): array
+    {
+        return $this->db->query(
+            "SELECT
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident' AND status = 'approved') AS approved_residents,
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident' AND status = 'approved'
+                   AND occupancy_type = 'homeowner') AS approved_homeowners,
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident' AND status = 'approved'
+                   AND occupancy_type = 'tenant') AS approved_tenants,
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident' AND status = 'pending') AS pending_residents,
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident' AND status = 'rejected') AS rejected_residents,
+                (SELECT COUNT(*) FROM users
+                 WHERE role = 'resident'
+                   AND created_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND created_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS new_residents_this_month,
+                (SELECT COUNT(*) FROM subdivision_lots) AS total_lots,
+                (SELECT COUNT(DISTINCT subdivision_lot_id) FROM users
+                 WHERE role = 'resident' AND status = 'approved'
+                   AND subdivision_lot_id IS NOT NULL) AS linked_occupied_lots,
+                (SELECT COUNT(*) FROM fees
+                 WHERE type = 'monthly'
+                   AND due_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND due_date < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS monthly_fees_due,
+                (SELECT COALESCE(SUM(amount), 0) FROM fees
+                 WHERE due_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND due_date < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS fees_scheduled_this_month,
+                (SELECT COUNT(*) FROM payments
+                 WHERE status = 'pending') AS payments_awaiting_review,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'pending') AS pending_payment_amount,
+                (SELECT COUNT(*) FROM payments
+                 WHERE status = 'rejected') AS rejected_payments,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'rejected') AS rejected_payment_amount,
+                (SELECT COUNT(*) FROM payments
+                 WHERE status = 'verified'
+                   AND COALESCE(provider, '') <> 'demo'
+                   AND verified_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND verified_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS verified_payments_this_month,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'verified'
+                   AND COALESCE(provider, '') <> 'demo'
+                   AND verified_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND verified_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS collections_this_month,
+                (SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'verified'
+                   AND COALESCE(provider, '') <> 'demo') AS collections_all_time,
+                (SELECT COALESCE(SUM(amount), 0) FROM expenses
+                 WHERE expense_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND expense_date <= CURRENT_DATE
+                ) AS expenses_this_month,
+                (SELECT COALESCE(SUM(amount), 0) FROM expenses) AS expenses_all_time,
+                (SELECT COUNT(*) FROM users u
+                 INNER JOIN fees f ON f.due_date < CURRENT_DATE
+                 LEFT JOIN payments p ON p.id = (
+                     SELECT MAX(p2.id) FROM payments p2
+                     WHERE p2.user_id = u.id AND p2.fee_id = f.id
+                 )
+                 WHERE u.role = 'resident' AND u.status = 'approved'
+                   AND (p.id IS NULL OR p.status <> 'verified')
+                ) AS overdue_fee_obligations,
+                (SELECT COALESCE(SUM(f.amount), 0) FROM users u
+                 INNER JOIN fees f ON f.due_date < CURRENT_DATE
+                 LEFT JOIN payments p ON p.id = (
+                     SELECT MAX(p2.id) FROM payments p2
+                     WHERE p2.user_id = u.id AND p2.fee_id = f.id
+                 )
+                 WHERE u.role = 'resident' AND u.status = 'approved'
+                   AND (p.id IS NULL OR p.status <> 'verified')
+                ) AS overdue_fee_amount,
+                (SELECT COUNT(*) FROM posts
+                 WHERE is_announcement = TRUE AND is_archived = FALSE
+                ) AS active_announcements,
+                (SELECT COUNT(*) FROM posts
+                 WHERE is_announcement = FALSE AND status = 'open' AND is_archived = FALSE
+                ) AS open_community_posts,
+                (SELECT COUNT(*) FROM posts
+                 WHERE is_announcement = FALSE AND status = 'in_progress' AND is_archived = FALSE
+                ) AS in_progress_community_posts,
+                (SELECT COUNT(*) FROM posts
+                 WHERE is_announcement = FALSE AND status = 'resolved' AND is_archived = FALSE
+                ) AS resolved_community_posts,
+                (SELECT COUNT(*) FROM posts
+                 WHERE is_announcement = FALSE
+                   AND created_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND created_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS posts_this_month,
+                (SELECT COUNT(*) FROM comments
+                 WHERE created_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND created_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS comments_this_month,
+                (SELECT COUNT(*) FROM reactions
+                 WHERE created_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND created_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS reactions_this_month"
+        )->fetch();
     }
 
     // Edit an active post only when the user owns it or is an administrator.
@@ -70,6 +251,199 @@ final class PortalRepository
             ]);
             $this->db->commit();
 
+            return true;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function updateCommunityRequest(
+        int $postId,
+        int $adminId,
+        string $status,
+        ?int $assignedAdminId,
+        ?string $dueDate,
+        string $note
+    ): bool {
+        if (!in_array($status, ['open', 'in_progress', 'resolved'], true)
+            || mb_strlen($note) > 2000) {
+            throw new DomainException('Enter a valid request status and update note.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $actorStatement = $this->db->prepare(
+                "SELECT id FROM users
+                 WHERE id = :id AND role = 'admin' AND status = 'approved'
+                 FOR UPDATE"
+            );
+            $actorStatement->execute(['id' => $adminId]);
+            if ($actorStatement->fetchColumn() === false) {
+                throw new DomainException('Only an active HOA administrator can update requests.');
+            }
+
+            $requestStatement = $this->db->prepare(
+                "SELECT p.user_id, p.title, p.status, p.assigned_admin_id, p.due_date,
+                        assigned_admin.full_name AS assigned_admin_name
+                 FROM posts p
+                 LEFT JOIN users assigned_admin ON assigned_admin.id = p.assigned_admin_id
+                 WHERE p.id = :id AND p.is_announcement = FALSE
+                   AND p.is_archived = FALSE
+                 FOR UPDATE"
+            );
+            $requestStatement->execute(['id' => $postId]);
+            $request = $requestStatement->fetch();
+            if ($request === false) {
+                $this->db->rollBack();
+                return false;
+            }
+
+            $newAssigneeName = null;
+            if ($assignedAdminId !== null) {
+                $adminStatement = $this->db->prepare(
+                    "SELECT full_name FROM users
+                     WHERE id = :id AND role = 'admin' AND status = 'approved'
+                     FOR UPDATE"
+                );
+                $adminStatement->execute(['id' => $assignedAdminId]);
+                $newAssigneeName = $adminStatement->fetchColumn();
+                if (!is_string($newAssigneeName)) {
+                    throw new DomainException('Choose an active HOA administrator.');
+                }
+            }
+
+            $oldStatus = (string) $request['status'];
+            $oldAssigneeId = $request['assigned_admin_id'] === null
+                ? null
+                : (int) $request['assigned_admin_id'];
+            $oldDueDate = $request['due_date'] !== null
+                ? (string) $request['due_date']
+                : null;
+            $newNote = trim($note);
+            $activities = [];
+            $updates = [];
+
+            if ($oldStatus !== $status) {
+                $oldLabel = ucfirst(str_replace('_', ' ', $oldStatus));
+                $newLabel = ucfirst(str_replace('_', ' ', $status));
+                $message = 'Status changed from ' . $oldLabel . ' to ' . $newLabel . '.';
+                $activities[] = [
+                    'type' => 'status',
+                    'old' => $oldStatus,
+                    'new' => $status,
+                    'message' => null,
+                ];
+                $updates[] = $message;
+            }
+
+            if ($oldAssigneeId !== $assignedAdminId) {
+                $oldName = is_string($request['assigned_admin_name'])
+                    ? $request['assigned_admin_name']
+                    : 'Unassigned';
+                $newName = is_string($newAssigneeName) ? $newAssigneeName : 'Unassigned';
+                $message = $assignedAdminId === null
+                    ? 'Assignment cleared from ' . $oldName . '.'
+                    : ($oldAssigneeId === null
+                        ? 'Assigned to ' . $newName . '.'
+                        : 'Assignment changed from ' . $oldName . ' to ' . $newName . '.');
+                $activities[] = [
+                    'type' => 'assignment',
+                    'old' => $oldAssigneeId !== null ? (string) $oldAssigneeId : null,
+                    'new' => $assignedAdminId !== null ? (string) $assignedAdminId : null,
+                    'message' => $message,
+                ];
+                $updates[] = $message;
+            }
+
+            if ($oldDueDate !== $dueDate) {
+                $oldDateLabel = $oldDueDate !== null
+                    ? date('M j, Y', strtotime($oldDueDate))
+                    : 'No due date';
+                $newDateLabel = $dueDate !== null
+                    ? date('M j, Y', strtotime($dueDate))
+                    : 'No due date';
+                $message = $dueDate === null
+                    ? 'Due date cleared (was ' . $oldDateLabel . ').'
+                    : ($oldDueDate === null
+                        ? 'Due date set for ' . $newDateLabel . '.'
+                        : 'Due date changed from ' . $oldDateLabel . ' to ' . $newDateLabel . '.');
+                $activities[] = [
+                    'type' => 'due_date',
+                    'old' => $oldDueDate,
+                    'new' => $dueDate,
+                    'message' => $message,
+                ];
+                $updates[] = $message;
+            }
+
+            if ($newNote !== '') {
+                $activities[] = [
+                    'type' => 'note',
+                    'old' => null,
+                    'new' => null,
+                    'message' => $newNote,
+                ];
+                $updates[] = 'An administrator added an update note.';
+            }
+
+            $updateStatement = $this->db->prepare(
+                'UPDATE posts
+                 SET status = :status, assigned_admin_id = :assigned_admin_id, due_date = :due_date
+                 WHERE id = :id'
+            );
+            $updateStatement->execute([
+                'status' => $status,
+                'assigned_admin_id' => $assignedAdminId,
+                'due_date' => $dueDate,
+                'id' => $postId,
+            ]);
+
+            if ($activities !== []) {
+                $activityStatement = $this->db->prepare(
+                    'INSERT INTO post_activity
+                        (post_id, user_id, activity_type, old_value, new_value, message)
+                     VALUES
+                        (:post_id, :user_id, :activity_type, :old_value, :new_value, :message)'
+                );
+                foreach ($activities as $activity) {
+                    $activityStatement->execute([
+                        'post_id' => $postId,
+                        'user_id' => $adminId,
+                        'activity_type' => $activity['type'],
+                        'old_value' => $activity['old'],
+                        'new_value' => $activity['new'],
+                        'message' => $activity['message'],
+                    ]);
+                }
+
+                $notification = mb_substr(
+                    'An HOA administrator updated your request "' . $request['title']
+                    . '": ' . implode(' ', $updates),
+                    0,
+                    500
+                );
+                $this->notify(
+                    (int) $request['user_id'],
+                    'request_update',
+                    $notification,
+                    '?page=home&post=' . $postId . '#post-' . $postId
+                );
+                if ($assignedAdminId !== null && $assignedAdminId !== $adminId
+                    && $assignedAdminId !== $oldAssigneeId) {
+                    $this->notify(
+                        $assignedAdminId,
+                        'request_update',
+                        'A community request was assigned to you: '
+                            . mb_substr((string) $request['title'], 0, 400),
+                        '?page=home&post=' . $postId . '#post-' . $postId
+                    );
+                }
+            }
+
+            $this->db->commit();
             return true;
         } catch (Throwable $exception) {
             if ($this->db->inTransaction()) {
@@ -139,7 +513,9 @@ final class PortalRepository
             throw new DomainException('That community post is not available.');
         }
 
-        $ownerStatement = $this->db->prepare('SELECT user_id, title FROM posts WHERE id = :id');
+        $ownerStatement = $this->db->prepare(
+            'SELECT user_id, title, assigned_admin_id FROM posts WHERE id = :id'
+        );
         $ownerStatement->execute(['id' => $postId]);
         $owner = $ownerStatement->fetch();
         if ($owner && (int) $owner['user_id'] !== $userId) {
@@ -147,7 +523,17 @@ final class PortalRepository
                 (int) $owner['user_id'],
                 'reply',
                 'A neighbor commented on your post: ' . $owner['title'],
-                '?page=home#post-' . $postId
+                '?page=home&post=' . $postId . '#post-' . $postId
+            );
+        }
+        if ($owner && $owner['assigned_admin_id'] !== null
+            && (int) $owner['assigned_admin_id'] !== $userId
+            && (int) $owner['assigned_admin_id'] !== (int) $owner['user_id']) {
+            $this->notify(
+                (int) $owner['assigned_admin_id'],
+                'request_update',
+                'A new comment was added to an assigned community request: ' . $owner['title'],
+                '?page=home&post=' . $postId . '#post-' . $postId
             );
         }
 
@@ -330,7 +716,8 @@ final class PortalRepository
         $statement = $this->db->prepare(
             "SELECT f.id, f.title, f.description, f.amount, f.due_date, f.type,
                     COALESCE(last_payment.status, 'due') AS payment_status,
-                    last_payment.reference_no, last_payment.remarks, last_payment.created_at AS payment_created_at
+                    last_payment.reference_no, last_payment.remarks,
+                    last_payment.created_at AS payment_created_at
              FROM fees f
              LEFT JOIN (
                SELECT p1.fee_id, p1.status, p1.reference_no, p1.remarks, p1.created_at
@@ -413,7 +800,7 @@ final class PortalRepository
     public function paymentHistory(int $userId): array
     {
         $statement = $this->db->prepare(
-            'SELECT p.id, p.amount, p.method, p.reference_no, p.status, p.remarks,
+            'SELECT p.id, p.amount, p.method, p.reference_no, p.status, p.remarks, p.provider,
                     p.proof_image, p.created_at, f.title
              FROM payments p
              INNER JOIN fees f ON f.id = p.fee_id
@@ -478,7 +865,7 @@ final class PortalRepository
     public function pendingPayments(): array
     {
         return $this->db->query(
-            "SELECT p.id, p.user_id, p.fee_id, p.amount, p.method, p.reference_no,
+            "SELECT p.id, p.user_id, p.fee_id, p.amount, p.method, p.reference_no, p.provider,
                     p.proof_image, p.created_at, u.full_name, u.house_no, f.title
              FROM payments p
              INNER JOIN users u ON u.id = p.user_id
@@ -575,6 +962,74 @@ final class PortalRepository
         return $receipt === false ? null : $receipt;
     }
 
+    public function createDemoPayment(int $userId, int $feeId): array
+    {
+        $this->db->beginTransaction();
+        try {
+            $fee = $this->db->prepare('SELECT title, amount FROM fees WHERE id = :id FOR UPDATE');
+            $fee->execute(['id' => $feeId]);
+            $row = $fee->fetch();
+            if ($row === false) {
+                throw new DomainException('The selected fee no longer exists.');
+            }
+
+            $latest = $this->db->prepare(
+                'SELECT status FROM payments WHERE user_id = :user_id AND fee_id = :fee_id
+                 ORDER BY id DESC LIMIT 1'
+            );
+            $latest->execute(['user_id' => $userId, 'fee_id' => $feeId]);
+            $latestStatus = $latest->fetchColumn();
+            if (in_array($latestStatus, ['pending', 'verified'], true)) {
+                throw new DomainException(
+                    $latestStatus === 'pending'
+                        ? 'A payment for this fee is already awaiting review.'
+                        : 'This fee has already been paid.'
+                );
+            }
+
+            $insert = $this->db->prepare(
+                "INSERT INTO payments
+                    (user_id, fee_id, amount, method, status, remarks, provider)
+                 VALUES (:user_id, :fee_id, :amount, 'e-wallet', 'pending',
+                    'Demo payment submitted for admin review. No money was charged.', 'demo')"
+            );
+            $insert->execute([
+                'user_id' => $userId,
+                'fee_id' => $feeId,
+                'amount' => $row['amount'],
+            ]);
+            $paymentId = (int) $this->db->lastInsertId();
+            $reference = 'DEMO-' . $paymentId;
+            $update = $this->db->prepare(
+                'UPDATE payments
+                 SET reference_no = :reference_no, provider_ref = :provider_ref
+                 WHERE id = :id'
+            );
+            $update->execute([
+                'reference_no' => $reference,
+                'provider_ref' => $reference,
+                'id' => $paymentId,
+            ]);
+
+            $this->notify(
+                $userId,
+                'payment',
+                'Your demo payment for ' . (string) $row['title'] . ' is awaiting admin review. No money was charged.',
+                '?page=bills'
+            );
+            $this->db->commit();
+
+            return [
+                'reference_no' => $reference,
+            ];
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
     public function createPayMongoPayment(int $userId, int $feeId): array
     {
         $this->db->beginTransaction();
@@ -628,11 +1083,12 @@ final class PortalRepository
     public function setPayMongoCheckout(int $paymentId, string $checkoutId, string $checkoutUrl): void
     {
         $statement = $this->db->prepare(
-            'UPDATE payments SET provider_ref = :checkout_id, reference_no = :checkout_id
+            'UPDATE payments SET provider_ref = :provider_ref, reference_no = :reference_no
              WHERE id = :id AND status = \'pending\' AND provider = \'paymongo\''
         );
         $statement->execute([
-            'checkout_id' => $checkoutId,
+            'provider_ref' => $checkoutId,
+            'reference_no' => $checkoutId,
             'id' => $paymentId,
         ]);
     }

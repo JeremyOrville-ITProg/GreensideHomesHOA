@@ -5,18 +5,21 @@ if (!isset($user) || $user['role'] !== 'admin') {
 $adminSection ??= 'overview';
 $adminSectionLinks ??= [
     'overview' => 'Overview',
+    'community-requests' => 'Request tracking',
     'announcements' => 'Announcements',
     'fees-payments' => 'Fees & payments',
     'expenses' => 'Expenses',
-    'resident-requests' => 'Resident Requests',
-    'subdivision-map' => 'Subdivision Map',
+    'subdivision-map' => 'Subdivision map',
+    'resident-requests' => 'Resident requests',
 ];
 $announcements ??= [];
 $pendingResidents ??= [];
 $pendingPayments ??= [];
 $expenses ??= [];
 $subdivisionLots ??= [];
-$approvedResidents ??= 0;
+$adminReport ??= [];
+$communityRequests ??= [];
+$adminAssignees ??= [];
 $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'block_no')));
 ?>
 <section class="page-view <?= $page === 'admin' ? '' : 'hidden' ?>" id="page-admin" aria-labelledby="admin-title" aria-hidden="<?= $page !== 'admin' ? 'true' : 'false' ?>">
@@ -78,7 +81,7 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
             <h2>Payments awaiting review <span><?= count($pendingPayments) ?></span></h2>
             <?php if ($pendingPayments === []): ?><p class="muted-copy">No payments are awaiting review.</p><?php endif; ?>
             <?php foreach ($pendingPayments as $payment): ?><div class="admin-row payment-review-row">
-                <div><strong><?= e($payment['title']) ?> · ₱<?= number_format((float) $payment['amount'], 2) ?></strong><small><?= e($payment['full_name']) ?> · <?= e($payment['house_no']) ?> · <?= e($payment['method']) ?><?= $payment['reference_no'] ? ' · Ref ' . e($payment['reference_no']) : '' ?></small>
+                <div><strong><?= e($payment['title']) ?> · ₱<?= number_format((float) $payment['amount'], 2) ?></strong><small><?= e($payment['full_name']) ?> · <?= e($payment['house_no']) ?> · <?= e($payment['method']) ?><?= $payment['reference_no'] ? ' · Ref ' . e($payment['reference_no']) : '' ?><?= $payment['provider'] === 'demo' ? ' · DEMO ONLY — NO MONEY CHARGED' : '' ?></small>
                     <?php if ($payment['proof_image']): ?><a href="index.php?action=receipt&amp;id=<?= (int) $payment['id'] ?>" target="_blank" rel="noopener">View receipt</a><?php endif; ?></div>
                 <form method="post" action="index.php?action=review-payment" class="review-form"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="payment_id" value="<?= (int) $payment['id'] ?>">
                     <input type="text" name="remarks" maxlength="2000" placeholder="Optional note">
@@ -191,15 +194,128 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
                 <form method="post" action="index.php?action=approve-resident"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="user_id" value="<?= (int) $resident['id'] ?>"><input type="hidden" name="status" value="rejected"><button class="button button-logout" type="submit">Reject</button></form>
             </div><?php endforeach; ?>
     </section>
-    <?php elseif ($adminSection === 'overview'): ?>
+    <?php elseif ($adminSection === 'community-requests'): ?>
 
-    <div class="admin-card admin-analytics">
-        <div class="admin-analytics-grid">
-            <div class="admin-analytics-item"><span class="analytics-card-heading">Approved Residents</span><span class="analytics-card-data">Currently Approved Accounts: <?= (int) $approvedResidents ?></span><span class="analytics-card-data">Awaiting Approval: <?= count($pendingResidents) ?></span></div>
-            <div class="admin-analytics-item"><span class="analytics-card-heading">Monthly Fees</span><span class="analytics-card-data">Expected Amount:</span><span class="analytics-card-data">Current Total:</span></div>
-            <div class="admin-analytics-item"><span class="analytics-card-heading">Monthly Community Activity</span><span class="analytics-card-data">Announcements:</span><span class="analytics-card-data">Concerns:</span><span class="analytics-card-data">Suggestions:</span></div>
-            <div class="admin-analytics-item"></div>
-        </div>
+    <section class="admin-card admin-request-queue">
+        <h2>Community requests <span><?= count($communityRequests) ?></span></h2>
+        <p class="muted-copy">Assign an administrator, set a target date, and keep residents informed through resolution.</p>
+        <?php if ($communityRequests === []): ?>
+            <p class="muted-copy">There are no community requests to track.</p>
+        <?php endif; ?>
+        <?php foreach ($communityRequests as $request): ?>
+            <details class="admin-request-card">
+                <summary class="admin-request-summary">
+                    <h3><?= e($request['title']) ?></h3>
+                    <p class="admin-request-body"><?= nl2br(e($request['body'])) ?></p>
+                    <span class="admin-request-disclosure">View details</span>
+                </summary>
+                <div class="admin-request-details">
+                    <div class="admin-request-heading">
+                        <div>
+                            <span class="eyebrow"><?= e(ucfirst($request['category'])) ?> · <?= e($request['house_no'] ?: 'Community') ?></span>
+                        </div>
+                        <span class="post-tag <?= $request['status'] === 'resolved' ? 'tag-resolved' : ($request['status'] === 'in_progress' ? 'tag-progress' : 'tag-open') ?>"><?= e(str_replace('_', ' ', ucfirst($request['status']))) ?></span>
+                    </div>
+                    <div class="admin-request-meta">
+                        <span><?= e($request['full_name']) ?> · <?= e(date('M j, Y', strtotime($request['created_at']))) ?></span>
+                        <a href="index.php?page=home&amp;post=<?= (int) $request['id'] ?>#post-<?= (int) $request['id'] ?>">Open discussion · <?= (int) $request['comment_count'] ?> comments</a>
+                        <?php if (!empty($request['post_image'])): ?>
+                            <a href="index.php?action=post-image&amp;id=<?= (int) $request['id'] ?>" target="_blank" rel="noopener">View attached photo</a>
+                        <?php endif; ?>
+                    </div>
+                    <form method="post" action="index.php?action=update-community-request" class="admin-request-form">
+                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                        <input type="hidden" name="post_id" value="<?= (int) $request['id'] ?>">
+                        <div>
+                            <label for="request-status-<?= (int) $request['id'] ?>">Status</label>
+                            <select id="request-status-<?= (int) $request['id'] ?>" name="status">
+                                <option value="open" <?= $request['status'] === 'open' ? 'selected' : '' ?>>Open</option>
+                                <option value="in_progress" <?= $request['status'] === 'in_progress' ? 'selected' : '' ?>>In progress</option>
+                                <option value="resolved" <?= $request['status'] === 'resolved' ? 'selected' : '' ?>>Resolved</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="request-assignee-<?= (int) $request['id'] ?>">Assigned administrator</label>
+                            <select id="request-assignee-<?= (int) $request['id'] ?>" name="assigned_admin_id">
+                                <option value="">Unassigned</option>
+                                <?php foreach ($adminAssignees as $assignee): ?>
+                                    <option value="<?= (int) $assignee['id'] ?>" <?= (int) $request['assigned_admin_id'] === (int) $assignee['id'] ? 'selected' : '' ?>><?= e($assignee['full_name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="request-due-date-<?= (int) $request['id'] ?>">Target date</label>
+                            <input id="request-due-date-<?= (int) $request['id'] ?>" type="date" name="due_date" value="<?= e($request['due_date'] ?? '') ?>">
+                        </div>
+                        <div class="admin-request-note-field">
+                            <label for="request-note-<?= (int) $request['id'] ?>">Resident update (optional)</label>
+                            <textarea id="request-note-<?= (int) $request['id'] ?>" name="note" rows="2" maxlength="2000" placeholder="Share an update with the resident"></textarea>
+                        </div>
+                        <button class="button button-primary" type="submit">Save request update</button>
+                    </form>
+                </div>
+            </details>
+        <?php endforeach; ?>
+    </section>
+    <?php elseif ($page === 'admin' && $adminSection === 'overview'): ?>
+
+    <div class="admin-report-heading">
+        <div><h2>Community reports</h2><p>Key resident, finance, property, and community activity indicators.</p></div>
+        <span class="admin-report-period">Current status · Month to date <?= e(date('F Y')) ?></span>
+    </div>
+    <div class="admin-report-tabs" role="tablist" aria-label="Report categories" data-admin-report-tabs>
+        <button class="admin-report-tab" type="button" id="admin-report-tab-residents" role="tab" aria-selected="true" aria-controls="admin-report-panel-residents" tabindex="0" data-report-tab="residents">Residents</button>
+        <button class="admin-report-tab" type="button" id="admin-report-tab-finance" role="tab" aria-selected="false" aria-controls="admin-report-panel-finance" tabindex="-1" data-report-tab="finance">Finance</button>
+        <button class="admin-report-tab" type="button" id="admin-report-tab-dues" role="tab" aria-selected="false" aria-controls="admin-report-panel-dues" tabindex="-1" data-report-tab="dues">Dues</button>
+        <button class="admin-report-tab" type="button" id="admin-report-tab-community" role="tab" aria-selected="false" aria-controls="admin-report-panel-community" tabindex="-1" data-report-tab="community">Community</button>
+        <button class="admin-report-tab" type="button" id="admin-report-tab-subdivision" role="tab" aria-selected="false" aria-controls="admin-report-panel-subdivision" tabindex="-1" data-report-tab="subdivision">Subdivision</button>
+    </div>
+    <div class="admin-report-panels">
+        <section class="admin-card admin-report-panel" id="admin-report-panel-residents" role="tabpanel" aria-labelledby="admin-report-tab-residents" tabindex="0" data-report-panel="residents">
+            <div class="admin-report-row"><span>Approved accounts</span><strong><?= (int) $adminReport['approved_residents'] ?></strong></div>
+            <div class="admin-report-row"><span>Homeowners / tenants</span><strong><?= (int) $adminReport['approved_homeowners'] ?> / <?= (int) $adminReport['approved_tenants'] ?></strong></div>
+            <div class="admin-report-row"><span>Awaiting approval</span><strong><?= (int) $adminReport['pending_residents'] ?></strong></div>
+            <div class="admin-report-row"><span>Rejected accounts</span><strong><?= (int) $adminReport['rejected_residents'] ?></strong></div>
+            <div class="admin-report-row"><span>Registered this month</span><strong><?= (int) $adminReport['new_residents_this_month'] ?></strong></div>
+            <a class="admin-report-link" href="index.php?page=admin&amp;section=resident-requests">Review resident requests</a>
+        </section>
+
+        <section class="admin-card admin-report-panel" id="admin-report-panel-finance" role="tabpanel" aria-labelledby="admin-report-tab-finance" tabindex="0" data-report-panel="finance" hidden>
+            <div class="admin-report-row"><span>Verified collections this month</span><strong>₱<?= number_format((float) $adminReport['collections_this_month'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Payments verified this month</span><strong><?= (int) $adminReport['verified_payments_this_month'] ?></strong></div>
+            <div class="admin-report-row"><span>Verified collections all time</span><strong>₱<?= number_format((float) $adminReport['collections_all_time'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Payments to review</span><strong><?= (int) $adminReport['payments_awaiting_review'] ?> · ₱<?= number_format((float) $adminReport['pending_payment_amount'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Rejected payments (all time)</span><strong><?= (int) $adminReport['rejected_payments'] ?> · ₱<?= number_format((float) $adminReport['rejected_payment_amount'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Expenses month to date</span><strong>₱<?= number_format((float) $adminReport['expenses_this_month'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>All-time expenses</span><strong>₱<?= number_format((float) $adminReport['expenses_all_time'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Net this month</span><strong>₱<?= number_format((float) $adminReport['collections_this_month'] - (float) $adminReport['expenses_this_month'], 2) ?></strong></div>
+            <a class="admin-report-link" href="index.php?page=admin&amp;section=fees-payments">Review fees and payments</a>
+        </section>
+
+        <section class="admin-card admin-report-panel" id="admin-report-panel-dues" role="tabpanel" aria-labelledby="admin-report-tab-dues" tabindex="0" data-report-panel="dues" hidden>
+            <div class="admin-report-row"><span>Monthly fee items due</span><strong><?= (int) $adminReport['monthly_fees_due'] ?></strong></div>
+            <div class="admin-report-row"><span>All fees scheduled this month</span><strong>₱<?= number_format((float) $adminReport['fees_scheduled_this_month'], 2) ?></strong></div>
+            <div class="admin-report-row"><span>Overdue resident fee items</span><strong><?= (int) $adminReport['overdue_fee_obligations'] ?></strong></div>
+            <div class="admin-report-row"><span>Overdue unpaid balance</span><strong>₱<?= number_format((float) $adminReport['overdue_fee_amount'], 2) ?></strong></div>
+            <p class="admin-report-note">Overdue balances include approved resident accounts with a fee past its due date and no verified latest payment.</p>
+        </section>
+
+        <section class="admin-card admin-report-panel" id="admin-report-panel-community" role="tabpanel" aria-labelledby="admin-report-tab-community" tabindex="0" data-report-panel="community" hidden>
+            <div class="admin-report-row"><span>Active announcements</span><strong><?= (int) $adminReport['active_announcements'] ?></strong></div>
+            <div class="admin-report-row"><span>Open posts</span><strong><?= (int) $adminReport['open_community_posts'] ?></strong></div>
+            <div class="admin-report-row"><span>In progress</span><strong><?= (int) $adminReport['in_progress_community_posts'] ?></strong></div>
+            <div class="admin-report-row"><span>Resolved posts</span><strong><?= (int) $adminReport['resolved_community_posts'] ?></strong></div>
+            <div class="admin-report-row"><span>Posts this month</span><strong><?= (int) $adminReport['posts_this_month'] ?></strong></div>
+            <div class="admin-report-row"><span>Comments / reactions this month</span><strong><?= (int) $adminReport['comments_this_month'] ?> / <?= (int) $adminReport['reactions_this_month'] ?></strong></div>
+            <a class="admin-report-link" href="index.php?page=admin&amp;section=community-requests">Open request tracking</a>
+        </section>
+
+        <section class="admin-card admin-report-panel" id="admin-report-panel-subdivision" role="tabpanel" aria-labelledby="admin-report-tab-subdivision" tabindex="0" data-report-panel="subdivision" hidden>
+            <div class="admin-report-row"><span>Total mapped lots</span><strong><?= (int) $adminReport['total_lots'] ?></strong></div>
+            <div class="admin-report-row"><span>Lots linked to approved residents</span><strong><?= (int) $adminReport['linked_occupied_lots'] ?></strong></div>
+            <div class="admin-report-row"><span>Lots without an approved linked account</span><strong><?= max(0, (int) $adminReport['total_lots'] - (int) $adminReport['linked_occupied_lots']) ?></strong></div>
+            <a class="admin-report-link" href="index.php?page=admin&amp;section=subdivision-map">Open subdivision map</a>
+        </section>
     </div>
     <?php endif; ?>
 </section>
