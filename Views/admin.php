@@ -20,8 +20,22 @@ $reviewedPayments ??= [];
 $expenses ??= [];
 $subdivisionLots ??= [];
 $adminReport ??= [];
+$communityExpenseCategories ??= [];
 $communityRequests ??= [];
 $adminAssignees ??= [];
+$registrationCodes ??= [];
+$registrationCodeStatus ??= static function (array $code): array {
+    if (!empty($code['revoked_at']) || (($code['status'] ?? '') === 'revoked')) {
+        return ['Revoked', 'status-overdue'];
+    }
+    if (!empty($code['used_at']) || (($code['status'] ?? '') === 'used')) {
+        return ['Used', 'status-verified'];
+    }
+    if (!empty($code['expires_at']) && strtotime($code['expires_at']) <= time()) {
+        return ['Expired', 'status-overdue'];
+    }
+    return ['Active', 'status-paid'];
+};
 $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'block_no')));
 ?>
 <section class="page-view <?= $page === 'admin' ? '' : 'hidden' ?>" id="page-admin" aria-labelledby="admin-title" aria-hidden="<?= $page !== 'admin' ? 'true' : 'false' ?>">
