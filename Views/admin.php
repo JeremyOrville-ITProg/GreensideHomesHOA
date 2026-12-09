@@ -13,8 +13,10 @@ $adminSectionLinks ??= [
     'resident-requests' => 'Resident requests',
 ];
 $announcements ??= [];
+$announcementFeeOptions ??= [];
 $pendingResidents ??= [];
 $pendingPayments ??= [];
+$reviewedPayments ??= [];
 $expenses ??= [];
 $subdivisionLots ??= [];
 $adminReport ??= [];
@@ -38,6 +40,45 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
                 <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
                 <label for="announcement-title">Announcement title</label><input id="announcement-title" name="title" maxlength="200" required>
                 <label for="announcement-body">Message</label><textarea id="announcement-body" name="body" rows="3" maxlength="10000" required></textarea>
+                <div class="admin-form-row">
+                    <div><label for="announcement-audience">Audience</label>
+                        <select id="announcement-audience" name="announcement_audience" data-announcement-audience required>
+                            <option value="all">All approved residents</option>
+                            <option value="homeowners">Homeowners</option>
+                            <option value="tenants">Tenants</option>
+                            <option value="block" <?= $subdivisionBlocks === [] ? 'disabled' : '' ?>>Specific block</option>
+                        </select>
+                    </div>
+                    <div><label for="announcement-action">Resident action</label>
+                        <select id="announcement-action" name="announcement_action" data-announcement-action required>
+                            <option value="none">No response required</option>
+                            <option value="acknowledge">Acknowledge this notice</option>
+                            <option value="rsvp">RSVP (going / not going)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="admin-form-row">
+                    <div data-audience-block hidden>
+                        <label for="announcement-block">Affected block</label>
+                        <select id="announcement-block" name="announcement_block" disabled>
+                            <option value="">Choose a block</option>
+                            <?php foreach ($subdivisionBlocks as $blockNo): ?>
+                                <option value="<?= (int) $blockNo ?>">Block <?= (int) $blockNo ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div><label for="announcement-due-date">Deadline or event date</label>
+                        <input id="announcement-due-date" name="announcement_due_date" type="date" min="<?= e(date('Y-m-d')) ?>" data-announcement-deadline>
+                        <small class="admin-field-help">Required for acknowledgment or RSVP. Residents who still need to respond get in-app reminders within 3 days of the deadline and on the deadline.</small>
+                    </div>
+                </div>
+                <label for="announcement-linked-fee">Link a fee or payment</label>
+                <select id="announcement-linked-fee" name="linked_fee_id">
+                    <option value="">No linked fee</option>
+                    <?php foreach ($announcementFeeOptions as $fee): ?>
+                        <option value="<?= (int) $fee['id'] ?>"><?= e($fee['title']) ?> · ₱<?= number_format((float) $fee['amount'], 2) ?> · due <?= e(date('M j, Y', strtotime($fee['due_date']))) ?></option>
+                    <?php endforeach; ?>
+                </select>
                 <label class="admin-checkbox" for="announcement-pinned"><input id="announcement-pinned" name="is_pinned" type="checkbox" value="1"> Pin this announcement</label>
                 <button class="button button-primary" type="submit">Publish announcement</button>
             </form>
@@ -57,8 +98,29 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
                             · <?= (bool) $announcement['is_archived'] ? 'Archived' : 'Published' ?>
                             <?= (bool) $announcement['is_pinned'] ? ' · Pinned' : '' ?>
                         </small>
+                        <small>
+                            Audience:
+                            <?= e(match ($announcement['announcement_audience']) {
+                                'homeowners' => 'Homeowners',
+                                'tenants' => 'Tenants',
+                                'block' => 'Block ' . (int) $announcement['announcement_block'],
+                                default => 'All approved residents',
+                            }) ?>
+                            · <?= e(match ($announcement['announcement_action']) {
+                                'acknowledge' => 'Acknowledgment required',
+                                'rsvp' => 'RSVP required',
+                                default => 'No response required',
+                            }) ?>
+                            <?= $announcement['announcement_due_date'] ? ' · ' . ($announcement['announcement_action'] === 'none' ? 'Date ' : 'Deadline ') . e(date('M j, Y', strtotime($announcement['announcement_due_date']))) : '' ?>
+                        </small>
                     </div>
                     <p><?= nl2br(e($announcement['body'])) ?></p>
+                    <?php if ($announcement['announcement_action'] === 'acknowledge'): ?>
+                        <p class="announcement-response-summary"><?= (int) $announcement['acknowledged_count'] ?> of <?= (int) $announcement['audience_count'] ?> residents acknowledged</p>
+                    <?php elseif ($announcement['announcement_action'] === 'rsvp'): ?>
+                        <p class="announcement-response-summary"><?= (int) $announcement['attending_count'] ?> attending · <?= (int) $announcement['not_attending_count'] ?> not attending · <?= (int) $announcement['response_count'] ?> of <?= (int) $announcement['audience_count'] ?> responded</p>
+                    <?php endif; ?>
+                    <?php if ($announcement['linked_fee_title']): ?><p class="announcement-response-summary">Linked fee: <?= e($announcement['linked_fee_title']) ?></p><?php endif; ?>
                 </article>
             <?php endforeach; ?>
         </section>
@@ -89,6 +151,23 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
                 </form>
             </div><?php endforeach; ?>
         </section>
+        <section class="admin-card admin-list-card">
+            <h2>Payment decision history <span><?= count($reviewedPayments) ?></span></h2>
+            <p class="muted-copy">Latest 100 verified and rejected payments, including reviewer notes and proof.</p>
+            <?php if ($reviewedPayments === []): ?><p class="muted-copy">No payment decisions have been recorded yet.</p><?php endif; ?>
+            <?php foreach ($reviewedPayments as $payment): ?>
+                <div class="admin-row payment-audit-row">
+                    <div>
+                        <strong><?= e($payment['title']) ?> · ₱<?= number_format((float) $payment['amount'], 2) ?></strong>
+                        <small><?= e($payment['full_name']) ?> · <?= e($payment['house_no']) ?> · <?= e(ucfirst(str_replace('-', ' ', $payment['method']))) ?><?= $payment['reference_no'] ? ' · Ref ' . e($payment['reference_no']) : '' ?><?= $payment['provider'] === 'demo' ? ' · DEMO ONLY — NO MONEY CHARGED' : '' ?></small>
+                        <small>Submitted <?= e(date('M j, Y · g:i a', strtotime($payment['created_at']))) ?> · <?= e($payment['status'] === 'verified' ? 'Verified' : 'Rejected') ?> <?= e(date('M j, Y · g:i a', strtotime($payment['verified_at']))) ?> by <?= e($payment['reviewer_name'] ?: 'Former administrator') ?></small>
+                        <?php if ($payment['remarks']): ?><small>Review note: <?= e($payment['remarks']) ?></small><?php endif; ?>
+                        <?php if ($payment['proof_image']): ?><a href="index.php?action=receipt&amp;id=<?= (int) $payment['id'] ?>" target="_blank" rel="noopener">View uploaded receipt / proof</a><?php endif; ?>
+                    </div>
+                    <span class="bill-status <?= $payment['status'] === 'verified' ? 'status-paid' : 'status-overdue' ?>"><?= e(ucfirst($payment['status'])) ?></span>
+                </div>
+            <?php endforeach; ?>
+        </section>
     </div>
     <?php elseif ($adminSection === 'expenses'): ?>
     <div class="admin-section-stack">
@@ -101,13 +180,15 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
                     <div><label for="expense-category">Category</label><input id="expense-category" name="category" maxlength="100" required></div></div>
                 <label for="expense-date">Expense date</label><input id="expense-date" name="expense_date" type="date" required>
                 <label for="expense-receipt">Receipt (optional)</label><input id="expense-receipt" name="receipt_image" type="file" accept="image/jpeg,image/png,image/webp,application/pdf">
+                <label class="checkbox-label"><input type="checkbox" name="share_receipt" value="1"> Share this receipt with approved residents</label>
+                <p class="muted-copy">Only share receipts after checking that they do not contain personal or payment-account details.</p>
                 <button class="button button-primary" type="submit">Record expense</button>
             </form>
         </section>
         <section class="admin-card admin-list-card">
             <h2>Expense history</h2>
             <?php if ($expenses === []): ?><p class="muted-copy">No expenses recorded.</p><?php endif; ?>
-            <?php foreach ($expenses as $expense): ?><div class="history-row"><span><strong><?= e($expense['description']) ?></strong><small><?= e($expense['category']) ?> · <?= e(date('M j, Y', strtotime($expense['expense_date']))) ?> · <?= e($expense['full_name']) ?></small></span><strong>₱<?= number_format((float) $expense['amount'], 2) ?></strong></div><?php endforeach; ?>
+            <?php foreach ($expenses as $expense): ?><div class="history-row expense-history-row"><span><strong><?= e($expense['description']) ?></strong><small><?= e($expense['category']) ?> · <?= e(date('M j, Y', strtotime($expense['expense_date']))) ?> · <?= e($expense['full_name']) ?></small><?php if ($expense['receipt_image']): ?><small><?= $expense['receipt_shared_with_residents'] ? 'Receipt shared with residents' : 'Receipt admin-only' ?></small><?php endif; ?></span><strong>₱<?= number_format((float) $expense['amount'], 2) ?></strong><?php if ($expense['receipt_image']): ?><span class="expense-row-actions"><a href="index.php?action=expense-receipt&amp;id=<?= (int) $expense['id'] ?>" target="_blank" rel="noopener">View receipt</a><form method="post" action="index.php?action=set-expense-receipt-sharing"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="expense_id" value="<?= (int) $expense['id'] ?>"><input type="hidden" name="share_receipt" value="<?= $expense['receipt_shared_with_residents'] ? '0' : '1' ?>"><button class="button button-outline" type="submit"><?= $expense['receipt_shared_with_residents'] ? 'Stop sharing' : 'Share with residents' ?></button></form></span><?php endif; ?></div><?php endforeach; ?>
         </section>
     </div>
     <?php endif; ?>
@@ -182,6 +263,43 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
         </div>
     </section>
     <?php elseif ($adminSection === 'resident-requests'): ?>
+
+    <section class="admin-card admin-registration-codes">
+        <h2>Lot registration codes</h2>
+        <p class="muted-copy">Issue a one-time code for a specific Block and Lot. It expires in 24 hours; the registrant still needs the required account approval.</p>
+        <form class="admin-form" method="post" action="index.php?action=create-registration-code">
+            <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+            <label for="registration-code-lot">Block and Lot</label>
+            <select id="registration-code-lot" name="lot_id" required>
+                <option value="">Select a lot</option>
+                <?php foreach ($subdivisionLots as $lot): ?>
+                    <option value="<?= e($lot['svg_id']) ?>">Block <?= (int) $lot['block_no'] ?>, Lot <?= (int) $lot['lot_no'] ?></option>
+                <?php endforeach; ?>
+            </select>
+            <button class="button button-primary" type="submit">Generate registration code</button>
+        </form>
+        <div class="registration-code-history">
+            <h3>Recent codes</h3>
+            <?php if ($registrationCodes === []): ?>
+                <p class="muted-copy">No registration codes have been issued.</p>
+            <?php else: ?>
+                <?php foreach ($registrationCodes as $code): ?>
+                    <?php [$codeStatus, $codeStatusClass] = $registrationCodeStatus($code); ?>
+                    <div class="admin-row">
+                        <div><strong>Block <?= (int) $code['block_no'] ?>, Lot <?= (int) $code['lot_no'] ?></strong><small>Issued by <?= e($code['issuer_name']) ?> · <?= e(date('M j, Y g:i a', strtotime($code['created_at']))) ?> · Expires <?= e(date('M j, Y g:i a', strtotime($code['expires_at']))) ?></small></div>
+                        <span class="post-tag <?= e($codeStatusClass) ?>"><?= e($codeStatus) ?></span>
+                        <?php if ($codeStatus === 'Active'): ?>
+                            <form method="post" action="index.php?action=revoke-registration-code">
+                                <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                <input type="hidden" name="code_id" value="<?= (int) $code['id'] ?>">
+                                <button class="button button-logout" type="submit">Revoke</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </div>
+    </section>
 
     <section class="admin-card admin-list-card">
         <h2>Resident requests <span><?= count($pendingResidents) ?></span></h2>
@@ -287,9 +405,15 @@ $subdivisionBlocks = array_values(array_unique(array_column($subdivisionLots, 'b
             <div class="admin-report-row"><span>Payments to review</span><strong><?= (int) $adminReport['payments_awaiting_review'] ?> · ₱<?= number_format((float) $adminReport['pending_payment_amount'], 2) ?></strong></div>
             <div class="admin-report-row"><span>Rejected payments (all time)</span><strong><?= (int) $adminReport['rejected_payments'] ?> · ₱<?= number_format((float) $adminReport['rejected_payment_amount'], 2) ?></strong></div>
             <div class="admin-report-row"><span>Expenses month to date</span><strong>₱<?= number_format((float) $adminReport['expenses_this_month'], 2) ?></strong></div>
+            <div class="admin-report-subheading">Expenses by category · month to date</div>
+            <?php if ($communityExpenseCategories === []): ?><p class="admin-report-note">No expenses recorded this month.</p><?php endif; ?>
+            <?php foreach ($communityExpenseCategories as $expenseCategory): ?>
+                <div class="admin-report-row"><span><?= e($expenseCategory['category']) ?> · <?= (int) $expenseCategory['expense_count'] ?> items</span><strong>₱<?= number_format((float) $expenseCategory['total_amount'], 2) ?></strong></div>
+            <?php endforeach; ?>
             <div class="admin-report-row"><span>All-time expenses</span><strong>₱<?= number_format((float) $adminReport['expenses_all_time'], 2) ?></strong></div>
             <div class="admin-report-row"><span>Net this month</span><strong>₱<?= number_format((float) $adminReport['collections_this_month'] - (float) $adminReport['expenses_this_month'], 2) ?></strong></div>
             <a class="admin-report-link" href="index.php?page=admin&amp;section=fees-payments">Review fees and payments</a>
+            <a class="admin-report-link" href="index.php?page=admin&amp;section=expenses">Review expenses and receipts</a>
         </section>
 
         <section class="admin-card admin-report-panel" id="admin-report-panel-dues" role="tabpanel" aria-labelledby="admin-report-tab-dues" tabindex="0" data-report-panel="dues" hidden>

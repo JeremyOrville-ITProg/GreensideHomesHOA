@@ -9,9 +9,10 @@ only shows a note because browsers do not execute PHP from `file://`.
 1. Start **MySQL** in the XAMPP Control Panel. Apache is not needed.
 2. Import `Model/schema.sql` into MySQL if you have not already imported it.
    The script creates the `greenside_hoa` database and its tables. When the
-   app connects to an existing database, it adds any missing registration
-   columns automatically; existing accounts default to homeowner. Re-import
-   the updated schema after updates that add database-backed features.
+   app connects to an existing database, it adds missing registration
+   columns, the lot registration-code table, and expense receipt-sharing
+   permissions automatically; existing accounts default to homeowner and
+   existing expense receipts remain admin-only.
 3. Double-click `start_portal.bat`. It starts PHP's built-in development
    server and opens the portal at `http://127.0.0.1:8080/`. Keep its console
    window open for as long as you want the portal available; press Ctrl+C in
@@ -59,18 +60,38 @@ direct web access to application source and private upload directories.
 ## Features
 
 - Resident registration, administrator approval, and password-hash sign-in.
+- Lot-bound, single-use registration codes issued by approved homeowners for
+  their own lot or administrators for any lot; codes expire after 24 hours and
+  do not replace the existing approval steps.
 - Community posts with owner/admin editing and archiving, one reaction per
   user/post, and administrator announcements with resident notifications.
 - Community request tracking with administrator assignment, target dates,
   status history, update notes, and notifications for residents and assignees.
 - Fee creation, private receipt submission, payment verification, expense
-  recording, payment history, and notifications.
+  recording with explicit resident receipt sharing, resident charge-to-receipt
+  timelines, and an administrator payment-decision audit history.
+- Community financial transparency on the bills page, including month-to-date
+  verified collections, expenses by category, aggregate overdue dues, and
+  recent expense records. Residents see no individual account balances, and
+  can access only expense receipts explicitly shared by an administrator.
 - Role checks, CSRF validation, PDO prepared statements, file type and size
   validation, and authenticated receipt access.
 
 Resident registrations remain pending until an administrator approves them.
 Administrators can manage fees, expenses, payment reviews, resident approvals,
 community requests, and publish announcements.
+Announcements can target all residents, homeowners, tenants, or one block; require
+an acknowledgment or RSVP by a deadline; link directly to a fee; and report response
+counts. Residents who still need to act receive in-app reminders within three days
+of the deadline and on the deadline when they next open the portal.
+Residents can open **Transaction history** on the bills page to review each fee,
+its due date, payment attempts, review outcome, notes, and uploaded proof.
+Administrators can review the latest 100 verified or rejected payments in the
+**Payment decision history** on the Fees & payments page.
+Administrators can review expense receipts and optionally share an uploaded
+receipt with approved residents when recording an expense; receipts stay
+admin-only by default. Resident-facing financial summaries exclude demo
+payments and show overdue dues only as community-wide totals.
 Residents can open a community post to review its request status and activity
 history. Administrators can open **Request tracking** from the admin navigation
 or the community board; **Manage Post** opens in a dedicated dialog.

@@ -23,8 +23,11 @@ if (!isset($posts) || !is_array($posts)) {
 if (!isset($fees) || !is_array($fees)) {
     $fees = [];
 }
-if (!isset($paymentHistory) || !is_array($paymentHistory)) {
-    $paymentHistory = [];
+if (!isset($transactionHistory) || !is_array($transactionHistory)) {
+    $transactionHistory = [];
+}
+if (!isset($announcementResponses) || !is_array($announcementResponses)) {
+    $announcementResponses = [];
 }
 if (!isset($notifications) || !is_array($notifications)) {
     $notifications = [];
@@ -44,11 +47,28 @@ if (!isset($pendingResidents) || !is_array($pendingResidents)) {
 if (!isset($pendingTenants) || !is_array($pendingTenants)) {
     $pendingTenants = [];
 }
+if (!isset($registrationCodes) || !is_array($registrationCodes)) {
+    $registrationCodes = [];
+}
 if (!isset($pendingPayments) || !is_array($pendingPayments)) {
     $pendingPayments = [];
 }
 if (!isset($expenses) || !is_array($expenses)) {
     $expenses = [];
+}
+if (!isset($communityFinancialSummary) || !is_array($communityFinancialSummary)) {
+    $communityFinancialSummary = [
+        'collections_this_month' => 0,
+        'expenses_this_month' => 0,
+        'overdue_fee_amount' => 0,
+        'overdue_fee_obligations' => 0,
+    ];
+}
+if (!isset($communityExpenseCategories) || !is_array($communityExpenseCategories)) {
+    $communityExpenseCategories = [];
+}
+if (!isset($communityRecentExpenses) || !is_array($communityRecentExpenses)) {
+    $communityRecentExpenses = [];
 }
 if (!isset($unreadCount) || !is_int($unreadCount)) {
     $unreadCount = 0;
@@ -72,6 +92,30 @@ $relativeTime = static function (string $date): string {
     if ($seconds < 86400) return (int) floor($seconds / 3600) . 'h ago';
     if ($seconds < 604800) return (int) floor($seconds / 86400) . 'd ago';
     return date('M j', strtotime($date));
+};
+$registrationCodeStatus = static function (array $code): array {
+    return match ((int) $code['code_status']) {
+        1 => ['Used', 'tag-resolved'],
+        2 => ['Revoked', 'tag-progress'],
+        3 => ['Expired', 'tag-progress'],
+        default => ['Active', 'tag-open'],
+    };
+};
+$chargeStatusesByFeeId = [];
+foreach ($fees as $fee) {
+    $status = $fee['payment_status'];
+    if ($status === 'rejected') {
+        $status = $fee['due_date'] < date('Y-m-d') ? 'overdue' : 'due';
+    }
+    $chargeStatusesByFeeId[(int) $fee['id']] = $status;
+}
+$transactionStatus = static function (array $transaction) use ($chargeStatusesByFeeId): array {
+    return match ($chargeStatusesByFeeId[(int) $transaction['fee_id']] ?? 'due') {
+        'paid' => ['Paid', 'status-paid'],
+        'pending' => ['Pending review', 'status-pending'],
+        'overdue' => ['Overdue', 'status-overdue'],
+        default => ['Due', 'status-due'],
+    };
 };
 $categoryNames = ['concern' => 'Concern', 'question' => 'Question', 'suggestion' => 'Suggestion'];
 $categoryCounts = ['concern' => 0, 'question' => 0, 'suggestion' => 0, 'announcement' => 0];
@@ -280,6 +324,72 @@ $accountTypeLabel = $user['role'] === 'admin'
                                     <?php if ($post['post_image']): ?>
                                         <a class="post-image-link" href="<?= e($post['post_image']) ?>" target="_blank" rel="noopener">View attached image</a>
                                     <?php endif; ?>
+                                    <?php if ($announcement && $user['role'] === 'resident'
+                                        && ($post['announcement_action'] !== 'none'
+                                            || $post['announcement_due_date']
+                                            || $post['linked_fee_id']
+                                            || $post['announcement_audience'] !== 'all')): ?>
+                                        <?php
+                                            $announcementResponse = $announcementResponses[$postId] ?? null;
+                                            $announcementClosed = $post['announcement_due_date']
+                                                && $post['announcement_due_date'] < date('Y-m-d');
+                                        ?>
+                                        <section class="announcement-action-panel" aria-label="Announcement action">
+                                            <p class="announcement-audience">
+                                                For <?= e(match ($post['announcement_audience']) {
+                                                    'homeowners' => 'homeowners',
+                                                    'tenants' => 'tenants',
+                                                    'block' => 'Block ' . (int) $post['announcement_block'],
+                                                    default => 'all residents',
+                                                }) ?>
+                                            </p>
+                                            <?php if ($post['announcement_due_date']): ?>
+                                                <p class="announcement-deadline <?= $announcementClosed ? 'announcement-deadline-closed' : '' ?>">
+                                                    <?= $post['announcement_action'] === 'none'
+                                                        ? ($announcementClosed ? 'Date passed' : 'Date')
+                                                        : ($announcementClosed ? 'Deadline passed' : 'Respond by') ?>
+                                                    <?= e(date('M j, Y', strtotime($post['announcement_due_date']))) ?>
+                                                </p>
+                                            <?php endif; ?>
+                                            <?php if ($post['announcement_action'] === 'acknowledge'): ?>
+                                                <?php if ($announcementClosed): ?>
+                                                    <p class="announcement-response-state">Responses are closed.</p>
+                                                <?php elseif (($announcementResponse['response'] ?? null) === 'acknowledged'): ?>
+                                                    <p class="announcement-response-state">Acknowledged <?= e(date('M j, Y · g:i a', strtotime($announcementResponse['updated_at']))) ?></p>
+                                                <?php else: ?>
+                                                    <form method="post" action="index.php?action=announcement-response" class="announcement-response-form">
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <input type="hidden" name="response" value="acknowledged">
+                                                        <button class="button button-primary" type="submit">Acknowledge this notice</button>
+                                                    </form>
+                                                <?php endif; ?>
+                                            <?php elseif ($post['announcement_action'] === 'rsvp'): ?>
+                                                <?php if ($announcementClosed): ?>
+                                                    <p class="announcement-response-state">RSVPs are closed.</p>
+                                                <?php else: ?>
+                                                    <p class="announcement-response-state">
+                                                        <?= ($announcementResponse['response'] ?? null) === 'attending'
+                                                            ? 'You are attending.'
+                                                            : ((($announcementResponse['response'] ?? null) === 'not_attending')
+                                                                ? 'You are not attending.'
+                                                                : 'Please RSVP.') ?>
+                                                    </p>
+                                                    <form method="post" action="index.php?action=announcement-response" class="announcement-response-form">
+                                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                        <input type="hidden" name="post_id" value="<?= $postId ?>">
+                                                        <button class="button button-primary" name="response" value="attending" type="submit" aria-pressed="<?= ($announcementResponse['response'] ?? null) === 'attending' ? 'true' : 'false' ?>">Going</button>
+                                                        <button class="button button-outline" name="response" value="not_attending" type="submit" aria-pressed="<?= ($announcementResponse['response'] ?? null) === 'not_attending' ? 'true' : 'false' ?>">Can't attend</button>
+                                                    </form>
+                                                <?php endif; ?>
+                                            <?php endif; ?>
+                                            <?php if ($post['linked_fee_id'] && $post['linked_fee_title']): ?>
+                                                <a class="button button-outline announcement-fee-link" href="index.php?page=bills&amp;fee=<?= (int) $post['linked_fee_id'] ?>">
+                                                    View linked fee · <?= e($post['linked_fee_title']) ?> · ₱<?= number_format((float) $post['linked_fee_amount'], 2) ?>
+                                                </a>
+                                            <?php endif; ?>
+                                        </section>
+                                    <?php endif; ?>
                                     <?php if (!$announcement): ?>
                                         <?php if (!empty($post['assigned_admin_name']) || !empty($post['due_date'])): ?>
                                             <div class="request-meta">
@@ -377,8 +487,44 @@ $accountTypeLabel = $user['role'] === 'admin'
             </section>
 
             <section class="page-view <?= $page === 'bills' ? '' : 'hidden' ?>" id="page-bills" aria-labelledby="bills-title" aria-hidden="<?= $page !== 'bills' ? 'true' : 'false' ?>">
-                <div class="page-heading"><div><h1 id="bills-title">Bills &amp; payments</h1></div><button class="button button-outline" id="history-toggle" type="button">Payment history <span aria-hidden="true">→</span></button></div>
+                <div class="page-heading"><div><h1 id="bills-title">Bills &amp; payments</h1></div><button class="button button-outline" id="history-toggle" type="button" aria-expanded="false" aria-controls="payment-history">Transaction history <span aria-hidden="true">→</span></button></div>
                 <div class="billing-summary"><div><span class="summary-label">OUTSTANDING BALANCE</span><strong>₱<?= number_format($unpaidTotal, 2) ?></strong><p>₱<?= number_format($pendingTotal, 2) ?> pending review</p></div><span class="summary-icon" aria-hidden="true">₱</span></div>
+                <?php if ($user['role'] === 'resident'): ?>
+                    <section class="community-finance-card" aria-labelledby="community-finance-title">
+                        <div class="community-finance-heading">
+                            <div><h2 id="community-finance-title">Community financial snapshot</h2><p>Month to date · community totals only; individual resident balances are not shown.</p></div>
+                            <span><?= e(date('F Y')) ?></span>
+                        </div>
+                        <div class="community-finance-stats">
+                            <article><span>Verified collections</span><strong>₱<?= number_format((float) $communityFinancialSummary['collections_this_month'], 2) ?></strong></article>
+                            <article><span>Expenses recorded</span><strong>₱<?= number_format((float) $communityFinancialSummary['expenses_this_month'], 2) ?></strong></article>
+                            <article><span>Net collections</span><strong>₱<?= number_format((float) $communityFinancialSummary['collections_this_month'] - (float) $communityFinancialSummary['expenses_this_month'], 2) ?></strong></article>
+                            <article><span>Aggregate overdue dues</span><strong>₱<?= number_format((float) $communityFinancialSummary['overdue_fee_amount'], 2) ?></strong><small><?= (int) $communityFinancialSummary['overdue_fee_obligations'] ?> overdue fee items across approved accounts</small></article>
+                        </div>
+                        <div class="community-finance-breakdown">
+                            <h3>Expenses by category</h3>
+                            <?php if ($communityExpenseCategories === []): ?>
+                                <p class="muted-copy">No expenses recorded this month.</p>
+                            <?php endif; ?>
+                            <?php foreach ($communityExpenseCategories as $expenseCategory): ?>
+                                <div class="admin-report-row"><span><?= e($expenseCategory['category']) ?> · <?= (int) $expenseCategory['expense_count'] ?> items</span><strong>₱<?= number_format((float) $expenseCategory['total_amount'], 2) ?></strong></div>
+                            <?php endforeach; ?>
+                        </div>
+                        <div class="community-finance-expenses">
+                            <h3>Recent community expenses</h3>
+                            <p class="muted-copy">Descriptions and recorder details remain admin-only. Receipt links appear only when an administrator explicitly shares that receipt.</p>
+                            <?php if ($communityRecentExpenses === []): ?>
+                                <p class="muted-copy">No expenses have been recorded.</p>
+                            <?php endif; ?>
+                            <?php foreach ($communityRecentExpenses as $communityExpense): ?>
+                                <div class="community-expense-row">
+                                    <span><strong><?= e($communityExpense['category']) ?></strong><small><?= e(date('M j, Y', strtotime($communityExpense['expense_date']))) ?></small></span>
+                                    <div><strong>₱<?= number_format((float) $communityExpense['amount'], 2) ?></strong><?php if ($communityExpense['shared_receipt']): ?><a href="index.php?action=expense-receipt&amp;id=<?= (int) $communityExpense['id'] ?>" target="_blank" rel="noopener">View shared receipt</a><?php endif; ?></div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </section>
+                <?php endif; ?>
                 <div class="billing-layout">
                     <div class="billing-main">
                         <div class="billing-filters" role="group" aria-label="Filter bills">
@@ -397,7 +543,7 @@ $accountTypeLabel = $user['role'] === 'admin'
                                     default => 'status-due',
                                 };
                             ?>
-                                <article class="bill-card <?= $status === 'due' ? '' : 'hidden' ?>" data-status="<?= e($status) ?>">
+                                <article class="bill-card <?= $status === 'due' ? '' : 'hidden' ?>" id="bill-<?= (int) $fee['id'] ?>" data-status="<?= e($status) ?>">
                                     <span class="bill-icon <?= $status === 'overdue' ? 'bill-icon-warn' : ($status === 'pending' ? 'bill-icon-pending' : ($status === 'paid' ? 'bill-icon-paid' : '')) ?>" aria-hidden="true"><?= $status === 'paid' ? '✓' : '▤' ?></span>
                                     <div class="bill-description"><div class="bill-title-row"><h2><?= e($fee['title']) ?></h2><span class="bill-status <?= $billStatusClass ?>"><?= e(ucfirst($status === 'pending' ? 'Pending review' : $status)) ?></span></div>
                                         <p><?= $status === 'pending' ? 'Submitted ' . e(date('M j, Y', strtotime($fee['payment_created_at']))) : 'Due ' . e(date('M j, Y', strtotime($fee['due_date']))) ?> · <?= e($fee['type'] === 'monthly' ? 'Monthly dues' : 'Special fee') ?></p>
@@ -412,13 +558,60 @@ $accountTypeLabel = $user['role'] === 'admin'
                         </div>
                         <p class="empty-state <?= $fees === [] ? '' : 'hidden' ?>" id="empty-bills">No fees have been posted yet.</p>
                         <?php if ($fees !== []): ?><p class="empty-state hidden" id="filtered-empty-bills">No bills in this category.</p><?php endif; ?>
-                        <section class="payment-history hidden" id="payment-history"><h2>Payment history</h2>
-                            <?php if ($paymentHistory === []): ?><p class="empty-state">No payments submitted yet.</p><?php endif; ?>
-                            <?php foreach ($paymentHistory as $payment): ?>
-                                <div class="history-row"><span><strong><?= e($payment['title']) ?></strong><small><?= e(date('M j, Y', strtotime($payment['created_at']))) ?> · <?= e($payment['method']) ?><?= $payment['reference_no'] ? ' · ' . e($payment['reference_no']) : '' ?><?= $payment['provider'] === 'demo' ? ' · DEMO ONLY — NO MONEY CHARGED' : '' ?></small></span>
-                                    <strong>₱<?= number_format((float) $payment['amount'], 2) ?></strong><span class="bill-status <?= $payment['status'] === 'verified' ? 'status-paid' : ($payment['status'] === 'rejected' ? 'status-overdue' : 'status-pending') ?>"><?= e(($payment['provider'] === 'demo' ? 'Demo ' : '') . ucfirst($payment['status'])) ?></span>
-                                    <?php if ($payment['proof_image']): ?><a href="index.php?action=receipt&amp;id=<?= (int) $payment['id'] ?>" target="_blank" rel="noopener">Receipt</a><?php endif; ?>
-                                </div>
+                        <section class="payment-history hidden" id="payment-history" aria-labelledby="transaction-history-title">
+                            <h2 id="transaction-history-title">Charge-to-receipt history</h2>
+                            <p class="transaction-history-intro">Each fee is shown with its due date, payment attempts, review decision, and uploaded receipt or proof.</p>
+                            <?php if ($transactionHistory === []): ?><p class="empty-state">No fees have been issued yet.</p><?php endif; ?>
+                            <?php foreach ($transactionHistory as $transaction): ?>
+                                <?php [$chargeStatus, $chargeStatusClass] = $transactionStatus($transaction); ?>
+                                <article class="transaction-card">
+                                    <div class="transaction-card-heading">
+                                        <div>
+                                            <span class="eyebrow">CHARGE</span>
+                                            <h3><?= e($transaction['title']) ?></h3>
+                                            <?php if ($transaction['description']): ?><p class="transaction-card-description"><?= nl2br(e($transaction['description'])) ?></p><?php endif; ?>
+                                            <p>Issued <?= e(date('M j, Y', strtotime($transaction['charged_at']))) ?> by <?= e($transaction['fee_creator_name']) ?> · Due <?= e(date('M j, Y', strtotime($transaction['due_date']))) ?> · <?= e($transaction['type'] === 'monthly' ? 'Monthly dues' : 'Special fee') ?></p>
+                                        </div>
+                                        <div class="transaction-card-balance">
+                                            <strong>₱<?= number_format((float) $transaction['fee_amount'], 2) ?></strong>
+                                            <span class="bill-status <?= e($chargeStatusClass) ?>"><?= e($chargeStatus) ?></span>
+                                        </div>
+                                    </div>
+                                    <ol class="transaction-timeline">
+                                        <li class="transaction-event">
+                                            <span class="transaction-event-marker" aria-hidden="true"></span>
+                                            <div><strong>Fee issued</strong><small><?= e(date('M j, Y · g:i a', strtotime($transaction['charged_at']))) ?></small></div>
+                                        </li>
+                                        <?php if ($transaction['payments'] === []): ?>
+                                            <li class="transaction-event transaction-event-muted">
+                                                <span class="transaction-event-marker" aria-hidden="true"></span>
+                                                <div><strong>No payment submitted</strong><small>Outstanding amount: ₱<?= number_format((float) $transaction['fee_amount'], 2) ?></small></div>
+                                            </li>
+                                        <?php endif; ?>
+                                        <?php foreach ($transaction['payments'] as $payment): ?>
+                                            <li class="transaction-event">
+                                                <span class="transaction-event-marker" aria-hidden="true"></span>
+                                                <div>
+                                                    <strong>Payment submitted<?= $payment['provider'] === 'demo' ? ' · Demo only' : '' ?></strong>
+                                                    <small><?= e(date('M j, Y · g:i a', strtotime($payment['submitted_at']))) ?> · ₱<?= number_format((float) $payment['amount'], 2) ?> · <?= e(ucfirst(str_replace('-', ' ', $payment['method']))) ?><?= $payment['reference_no'] ? ' · Ref ' . e($payment['reference_no']) : '' ?></small>
+                                                    <?php if ($payment['provider'] === 'demo'): ?><p class="transaction-event-note">No money was charged.</p><?php endif; ?>
+                                                    <?php if ($payment['proof_image']): ?><a href="index.php?action=receipt&amp;id=<?= (int) $payment['id'] ?>" target="_blank" rel="noopener">View uploaded receipt / proof</a><?php endif; ?>
+                                                    <?php if ($payment['status'] === 'pending'): ?><small class="transaction-review-pending">Awaiting administrator review</small><?php endif; ?>
+                                                </div>
+                                            </li>
+                                            <?php if ($payment['verified_at']): ?>
+                                                <li class="transaction-event <?= $payment['status'] === 'verified' ? 'transaction-event-success' : 'transaction-event-rejected' ?>">
+                                                    <span class="transaction-event-marker" aria-hidden="true"></span>
+                                                    <div>
+                                                        <strong>Payment <?= e(ucfirst($payment['status'])) ?></strong>
+                                                        <small><?= e(date('M j, Y · g:i a', strtotime($payment['verified_at']))) ?> · Reviewed by <?= e($payment['reviewer_name'] ?: 'HOA administrator') ?></small>
+                                                        <?php if ($payment['remarks']): ?><p class="transaction-event-note"><?= e($payment['remarks']) ?></p><?php endif; ?>
+                                                    </div>
+                                                </li>
+                                            <?php endif; ?>
+                                        <?php endforeach; ?>
+                                    </ol>
+                                </article>
                             <?php endforeach; ?>
                         </section>
                     </div>
@@ -470,6 +663,36 @@ $accountTypeLabel = $user['role'] === 'admin'
                         <div class="account-info-row"><strong>House (Block & Lot)</strong><span><?= e($user['house_no'] ?: 'Not provided') ?></span></div>
                         <div class="account-info-row"><strong>Account type</strong><span><?= e($accountTypeLabel) ?></span></div>
                         <?php if ($user['role'] === 'resident' && $user['occupancy_type'] === 'homeowner'): ?>
+                            <section class="tenant-approvals-section" aria-labelledby="registration-codes-title">
+                                <div class="tenant-approvals-heading"><h3 id="registration-codes-title">Lot registration codes</h3></div>
+                                <p class="muted-copy">Create a one-time code for a registrant at your lot. Share it directly; it expires in 24 hours. Their account will still need the existing HOA approval.</p>
+                                <?php if (!empty($user['subdivision_lot_id'])): ?>
+                                    <form method="post" action="index.php?action=create-registration-code">
+                                        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                        <button class="button button-primary" type="submit">Generate code for <?= e($user['subdivision_lot_id']) ?></button>
+                                    </form>
+                                <?php else: ?>
+                                    <p class="muted-copy">Your account is not linked to a subdivision lot. Contact an administrator before issuing a code.</p>
+                                <?php endif; ?>
+                                <?php if ($registrationCodes === []): ?>
+                                    <p class="muted-copy">No codes have been issued for this lot.</p>
+                                <?php else: ?>
+                                    <?php foreach ($registrationCodes as $code): ?>
+                                        <?php [$codeStatus, $codeStatusClass] = $registrationCodeStatus($code); ?>
+                                        <div class="admin-row">
+                                            <div><strong>Registration code</strong><small>Issued by <?= e($code['issuer_name']) ?> · <?= e(date('M j, Y g:i a', strtotime($code['created_at']))) ?> · Expires <?= e(date('M j, Y g:i a', strtotime($code['expires_at']))) ?></small></div>
+                                            <span class="post-tag <?= e($codeStatusClass) ?>"><?= e($codeStatus) ?></span>
+                                            <?php if ($codeStatus === 'Active'): ?>
+                                                <form method="post" action="index.php?action=revoke-registration-code">
+                                                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                    <input type="hidden" name="code_id" value="<?= (int) $code['id'] ?>">
+                                                    <button class="button button-logout" type="submit">Revoke</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </section>
                             <section class="tenant-approvals-section" aria-labelledby="tenant-approvals-title">
                                 <div class="tenant-approvals-heading"><h3 id="tenant-approvals-title">Tenant Approvals</h3><span><?= count($pendingTenants) ?></span></div>
                                 <?php if ($pendingTenants === []): ?><p class="muted-copy">No pending tenant requests for your home.</p><?php endif; ?>

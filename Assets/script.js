@@ -26,6 +26,7 @@
         if (currentPage === name) return;
 
         url.searchParams.set('page', name);
+        if (name !== 'bills') url.searchParams.delete('fee');
         if (name === 'admin') {
             url.searchParams.set('section', currentPage === 'admin'
                 ? (url.searchParams.get('section') || 'overview')
@@ -129,6 +130,29 @@
             selectReportTab(reportTabs[nextIndex], true);
         });
     }
+
+    const announcementAudienceSelect = document.querySelector('[data-announcement-audience]');
+    const announcementBlockField = document.querySelector('[data-audience-block]');
+    const announcementBlockSelect = document.getElementById('announcement-block');
+    const announcementActionSelect = document.querySelector('[data-announcement-action]');
+    const announcementDeadlineInput = document.querySelector('[data-announcement-deadline]');
+    const updateAnnouncementAudienceFields = () => {
+        const needsBlock = announcementAudienceSelect?.value === 'block';
+        if (announcementBlockField) announcementBlockField.hidden = !needsBlock;
+        if (announcementBlockSelect) {
+            announcementBlockSelect.disabled = !needsBlock;
+            announcementBlockSelect.required = Boolean(needsBlock);
+        }
+    };
+    const updateAnnouncementActionFields = () => {
+        if (announcementDeadlineInput) {
+            announcementDeadlineInput.required = announcementActionSelect?.value !== 'none';
+        }
+    };
+    announcementAudienceSelect?.addEventListener('change', updateAnnouncementAudienceFields);
+    announcementActionSelect?.addEventListener('change', updateAnnouncementActionFields);
+    updateAnnouncementAudienceFields();
+    updateAnnouncementActionFields();
 
     const postList = document.getElementById('post-list');
     const postDialog = document.getElementById('post-detail-dialog');
@@ -464,6 +488,15 @@
             dialog?.showModal();
         });
     });
+    const linkedFeeId = new URLSearchParams(window.location.search).get('fee');
+    const linkedBill = linkedFeeId ? document.getElementById(`bill-${linkedFeeId}`) : null;
+    if (linkedBill) {
+        document.querySelector(`[data-bill-filter="${linkedBill.dataset.status}"]`)?.click();
+        requestAnimationFrame(() => {
+            linkedBill.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            linkedBill.querySelector('.bill-pay')?.click();
+        });
+    }
     document.querySelector('[data-close-payment]')?.addEventListener('click', () => dialog?.close());
     document.getElementById('demo-checkout-button')?.addEventListener('click', async (event) => {
         const button = event.currentTarget;
@@ -491,7 +524,10 @@
         const history = document.getElementById('payment-history');
         const visible = history?.classList.toggle('hidden') === false;
         const button = document.getElementById('history-toggle');
-        if (button) button.innerHTML = visible ? 'Hide history <span aria-hidden="true">↑</span>' : 'Payment history <span aria-hidden="true">→</span>';
+        if (button) {
+            button.setAttribute('aria-expanded', visible ? 'true' : 'false');
+            button.innerHTML = visible ? 'Hide transaction history <span aria-hidden="true">↑</span>' : 'Transaction history <span aria-hidden="true">→</span>';
+        }
     });
 
     const bellBtn = document.getElementById('notification-bell-btn');

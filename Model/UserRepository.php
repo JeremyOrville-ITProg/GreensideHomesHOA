@@ -10,8 +10,8 @@ final class UserRepository
     public function findByEmail(string $email): ?array
     {
         $statement = $this->db->prepare(
-            'SELECT id, full_name, email, password_hash, phone, house_no, role,
-                    occupancy_type, status
+            'SELECT id, full_name, email, password_hash, phone, house_no,
+                    subdivision_lot_id, role, occupancy_type, status
              FROM users WHERE email = :email LIMIT 1'
         );
         $statement->execute(['email' => mb_strtolower(trim($email))]);
@@ -23,8 +23,8 @@ final class UserRepository
     public function findById(int $id): ?array
     {
         $statement = $this->db->prepare(
-            'SELECT id, full_name, email, phone, house_no, role, occupancy_type,
-                    status, created_at
+            'SELECT id, full_name, email, phone, house_no, subdivision_lot_id,
+                    role, occupancy_type, status, created_at
              FROM users WHERE id = :id LIMIT 1'
         );
         $statement->execute(['id' => $id]);
@@ -42,12 +42,17 @@ final class UserRepository
         string $subdivisionLotId,
         string $occupancyType,
         ?string $ownershipProof,
-        ?string $ownershipProofName
+        ?string $ownershipProofName,
+        string $registrationCode
     ): int {
         if (!in_array($occupancyType, ['homeowner', 'tenant'], true)) {
             throw new InvalidArgumentException('Invalid account type.');
         }
+        if (!preg_match('/^[A-F0-9]{16}$/D', strtoupper(trim($registrationCode)))) {
+            throw new DomainException('Enter a valid registration code for the selected Block and Lot.');
+        }
 
+        $passwordHash = password_hash($password, PASSWORD_DEFAULT);
         $lockName = null;
         if ($occupancyType === 'homeowner') {
             $lockName = 'greenside-homeowner-' . substr(hash('sha256', trim($houseNo)), 0, 40);
@@ -58,55 +63,72 @@ final class UserRepository
             }
         }
 
-        $statement = $this->db->prepare(
-            "INSERT INTO users (
-                full_name, email, password_hash, phone, house_no, subdivision_lot_id, role,
-                occupancy_type, ownership_proof, ownership_proof_name, status
-             ) VALUES (
-                :full_name, :email, :password_hash, :phone, :house_no, :subdivision_lot_id, 'resident',
-                :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
-             )"
-        );
-        $statement->execute([
-            'full_name' => trim($fullName),
-            'email' => mb_strtolower(trim($email)),
-            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-            'phone' => trim($phone) !== '' ? trim($phone) : null,
-            'house_no' => trim($houseNo),
-            'subdivision_lot_id' => $subdivisionLotId,
-            'occupancy_type' => $occupancyType,
-            'ownership_proof' => $ownershipProof,
-            'ownership_proof_name' => $ownershipProofName,
-        ]);
-
         try {
+            $this->db->beginTransaction();
             if ($occupancyType === 'homeowner' && $this->homeownerAddressTaken($houseNo)) {
                 throw new DomainException(
                     'That lot is already reserved by another homeowner. Please select a different lot.'
                 );
             }
 
+            $codeLookup = $this->db->prepare(
+                'SELECT id FROM registration_codes
+                 WHERE code_hash = :code_hash AND lot_id = :lot_id
+                   AND used_at IS NULL AND revoked_at IS NULL
+                   AND expires_at > CURRENT_TIMESTAMP
+                 LIMIT 1 FOR UPDATE'
+            );
+            $codeLookup->execute([
+                'code_hash' => hash('sha256', strtoupper(trim($registrationCode))),
+                'lot_id' => $subdivisionLotId,
+            ]);
+            $registrationCodeId = $codeLookup->fetchColumn();
+            if ($registrationCodeId === false) {
+                throw new DomainException(
+                    'That registration code is invalid, expired, already used, or belongs to a different Block and Lot.'
+                );
+            }
+
             $statement = $this->db->prepare(
                 "INSERT INTO users (
-                    full_name, email, password_hash, phone, house_no, role,
+                    full_name, email, password_hash, phone, house_no, subdivision_lot_id, role,
                     occupancy_type, ownership_proof, ownership_proof_name, status
                  ) VALUES (
-                    :full_name, :email, :password_hash, :phone, :house_no, 'resident',
+                    :full_name, :email, :password_hash, :phone, :house_no, :subdivision_lot_id, 'resident',
                     :occupancy_type, :ownership_proof, :ownership_proof_name, 'pending'
                  )"
             );
             $statement->execute([
                 'full_name' => trim($fullName),
                 'email' => mb_strtolower(trim($email)),
-                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                'password_hash' => $passwordHash,
                 'phone' => trim($phone) !== '' ? trim($phone) : null,
                 'house_no' => trim($houseNo),
+                'subdivision_lot_id' => $subdivisionLotId,
                 'occupancy_type' => $occupancyType,
                 'ownership_proof' => $ownershipProof,
                 'ownership_proof_name' => $ownershipProofName,
             ]);
 
-            return (int) $this->db->lastInsertId();
+            $residentId = (int) $this->db->lastInsertId();
+            $consumeCode = $this->db->prepare(
+                'UPDATE registration_codes
+                 SET used_at = CURRENT_TIMESTAMP
+                 WHERE id = :id AND used_at IS NULL AND revoked_at IS NULL
+                   AND expires_at > CURRENT_TIMESTAMP'
+            );
+            $consumeCode->execute(['id' => $registrationCodeId]);
+            if ($consumeCode->rowCount() !== 1) {
+                throw new DomainException('That registration code is no longer available. Request a new code.');
+            }
+
+            $this->db->commit();
+            return $residentId;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
         } finally {
             if ($lockName !== null) {
                 $releaseLock = $this->db->prepare('SELECT RELEASE_LOCK(:lock_name)');
@@ -136,6 +158,130 @@ final class UserRepository
         $statement->execute(['house_no' => trim($houseNo)]);
 
         return $statement->fetchColumn() !== false;
+    }
+
+    public function createRegistrationCode(int $issuerId, ?string $requestedLotId): string
+    {
+        $issuerLookup = $this->db->prepare(
+            'SELECT role, occupancy_type, status, subdivision_lot_id
+             FROM users WHERE id = :id LIMIT 1'
+        );
+        $issuerLookup->execute(['id' => $issuerId]);
+        $issuer = $issuerLookup->fetch();
+        if (!is_array($issuer) || $issuer['status'] !== 'approved') {
+            throw new DomainException('Only approved homeowners or administrators can issue registration codes.');
+        }
+
+        if ($issuer['role'] === 'admin') {
+            $lotId = $requestedLotId;
+        } elseif ($issuer['role'] === 'resident'
+            && $issuer['occupancy_type'] === 'homeowner'
+            && is_string($issuer['subdivision_lot_id'])
+            && $issuer['subdivision_lot_id'] !== '') {
+            $lotId = $issuer['subdivision_lot_id'];
+        } else {
+            throw new DomainException('Only an approved homeowner can issue codes for their own lot.');
+        }
+
+        if (!is_string($lotId) || !preg_match('/^B[1-9]\d*-L[1-9]\d*$/D', $lotId)) {
+            throw new DomainException('Select a valid Block and Lot for this registration code.');
+        }
+
+        $lotLookup = $this->db->prepare(
+            'SELECT svg_id FROM subdivision_lots WHERE svg_id = :lot_id LIMIT 1'
+        );
+        $lotLookup->execute(['lot_id' => $lotId]);
+        if ($lotLookup->fetchColumn() === false) {
+            throw new DomainException('That Block and Lot is not available in the subdivision inventory.');
+        }
+
+        $code = strtoupper(bin2hex(random_bytes(8)));
+        $insert = $this->db->prepare(
+            'INSERT INTO registration_codes (lot_id, issued_by, code_hash, expires_at)
+             VALUES (:lot_id, :issued_by, :code_hash, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR))'
+        );
+        $insert->execute([
+            'lot_id' => $lotId,
+            'issued_by' => $issuerId,
+            'code_hash' => hash('sha256', $code),
+        ]);
+
+        return $code;
+    }
+
+    public function registrationCodesForAdmin(): array
+    {
+        return $this->db->query(
+            'SELECT code.id, code.lot_id, code.created_at, code.expires_at,
+                    code.used_at, code.revoked_at, lot.block_no, lot.lot_no,
+                    issuer.full_name AS issuer_name,
+                    CASE
+                        WHEN code.used_at IS NOT NULL THEN 1
+                        WHEN code.revoked_at IS NOT NULL THEN 2
+                        WHEN code.expires_at <= CURRENT_TIMESTAMP THEN 3
+                        ELSE 0
+                    END AS code_status
+             FROM registration_codes code
+             INNER JOIN subdivision_lots lot ON lot.svg_id = code.lot_id
+             INNER JOIN users issuer ON issuer.id = code.issued_by
+             ORDER BY code.created_at DESC, code.id DESC
+             LIMIT 100'
+        )->fetchAll();
+    }
+
+    public function registrationCodesForHomeowner(int $homeownerId): array
+    {
+        $statement = $this->db->prepare(
+            "SELECT code.id, code.lot_id, code.created_at, code.expires_at,
+                    code.used_at, code.revoked_at, lot.block_no, lot.lot_no,
+                    issuer.full_name AS issuer_name,
+                    CASE
+                        WHEN code.used_at IS NOT NULL THEN 1
+                        WHEN code.revoked_at IS NOT NULL THEN 2
+                        WHEN code.expires_at <= CURRENT_TIMESTAMP THEN 3
+                        ELSE 0
+                    END AS code_status
+             FROM users homeowner
+             INNER JOIN registration_codes code ON code.lot_id = homeowner.subdivision_lot_id
+             INNER JOIN subdivision_lots lot ON lot.svg_id = code.lot_id
+             INNER JOIN users issuer ON issuer.id = code.issued_by
+             WHERE homeowner.id = :homeowner_id
+               AND homeowner.role = 'resident'
+               AND homeowner.occupancy_type = 'homeowner'
+               AND homeowner.status = 'approved'
+             ORDER BY code.created_at DESC, code.id DESC
+             LIMIT 50"
+        );
+        $statement->execute(['homeowner_id' => $homeownerId]);
+
+        return $statement->fetchAll();
+    }
+
+    public function revokeRegistrationCode(int $issuerId, int $codeId): bool
+    {
+        $statement = $this->db->prepare(
+            "UPDATE registration_codes code
+             INNER JOIN users issuer ON issuer.id = :issuer_id
+             SET code.revoked_at = CURRENT_TIMESTAMP
+             WHERE code.id = :code_id
+               AND code.used_at IS NULL AND code.revoked_at IS NULL
+               AND code.expires_at > CURRENT_TIMESTAMP
+               AND issuer.status = 'approved'
+               AND (
+                   issuer.role = 'admin'
+                   OR (
+                       issuer.role = 'resident'
+                       AND issuer.occupancy_type = 'homeowner'
+                       AND issuer.subdivision_lot_id = code.lot_id
+                   )
+               )"
+        );
+        $statement->execute([
+            'issuer_id' => $issuerId,
+            'code_id' => $codeId,
+        ]);
+
+        return $statement->rowCount() === 1;
     }
 
     /* Functions for setting resident approval status*/

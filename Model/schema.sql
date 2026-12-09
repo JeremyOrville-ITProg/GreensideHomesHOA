@@ -39,6 +39,27 @@ CREATE TABLE IF NOT EXISTS users (
     ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS registration_codes (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  lot_id VARCHAR(16) NOT NULL,
+  issued_by BIGINT UNSIGNED NOT NULL,
+  code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  revoked_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_registration_codes_hash (code_hash),
+  KEY idx_registration_codes_lot_created (lot_id, created_at),
+  KEY idx_registration_codes_expiry (expires_at, used_at, revoked_at),
+  CONSTRAINT fk_registration_codes_lot
+    FOREIGN KEY (lot_id) REFERENCES subdivision_lots (svg_id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_registration_codes_issuer
+    FOREIGN KEY (issued_by) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS fees (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   title VARCHAR(150) NOT NULL,
@@ -96,6 +117,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   category VARCHAR(100) NOT NULL,
   expense_date DATE NOT NULL,
   receipt_image VARCHAR(512) NULL,
+  receipt_shared_with_residents BOOLEAN NOT NULL DEFAULT FALSE,
   recorded_by BIGINT UNSIGNED NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -120,6 +142,11 @@ CREATE TABLE IF NOT EXISTS posts (
   is_announcement BOOLEAN NOT NULL DEFAULT FALSE,
   is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
   is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  announcement_due_date DATE NULL,
+  announcement_audience ENUM('all', 'homeowners', 'tenants', 'block') NOT NULL DEFAULT 'all',
+  announcement_block SMALLINT UNSIGNED NULL,
+  announcement_action ENUM('none', 'acknowledge', 'rsvp') NOT NULL DEFAULT 'none',
+  linked_fee_id BIGINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     ON UPDATE CURRENT_TIMESTAMP,
@@ -128,11 +155,15 @@ CREATE TABLE IF NOT EXISTS posts (
   KEY idx_posts_category_status_created (category, status, created_at),
   KEY idx_posts_user_created (user_id, created_at),
   KEY idx_posts_assigned_status_due (assigned_admin_id, status, due_date),
+  KEY idx_posts_announcement_due (is_announcement, announcement_due_date, announcement_action),
   CONSTRAINT fk_posts_user
     FOREIGN KEY (user_id) REFERENCES users (id)
     ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_posts_assigned_admin
     FOREIGN KEY (assigned_admin_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE SET NULL,
+  CONSTRAINT fk_posts_announcement_fee
+    FOREIGN KEY (linked_fee_id) REFERENCES fees (id)
     ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
@@ -142,6 +173,18 @@ ALTER TABLE posts
   ADD COLUMN IF NOT EXISTS assigned_admin_id BIGINT UNSIGNED NULL;
 ALTER TABLE posts
   ADD COLUMN IF NOT EXISTS due_date DATE NULL;
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS announcement_due_date DATE NULL;
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS announcement_audience ENUM('all', 'homeowners', 'tenants', 'block')
+    NOT NULL DEFAULT 'all';
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS announcement_block SMALLINT UNSIGNED NULL;
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS announcement_action ENUM('none', 'acknowledge', 'rsvp')
+    NOT NULL DEFAULT 'none';
+ALTER TABLE posts
+  ADD COLUMN IF NOT EXISTS linked_fee_id BIGINT UNSIGNED NULL;
 
 CREATE TABLE IF NOT EXISTS post_activity (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -217,3 +260,34 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 ALTER TABLE notifications
   MODIFY COLUMN type ENUM('announcement', 'reply', 'payment', 'reminder', 'reaction', 'request_update') NOT NULL;
+
+CREATE TABLE IF NOT EXISTS announcement_responses (
+  post_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  response ENUM('acknowledged', 'attending', 'not_attending') NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (post_id, user_id),
+  KEY idx_announcement_responses_user (user_id, post_id),
+  CONSTRAINT fk_announcement_responses_post
+    FOREIGN KEY (post_id) REFERENCES posts (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_announcement_responses_user
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS announcement_reminder_deliveries (
+  post_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  reminder_type ENUM('three_days', 'deadline') NOT NULL,
+  sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (post_id, user_id, reminder_type),
+  KEY idx_announcement_reminders_user (user_id, sent_at),
+  CONSTRAINT fk_announcement_reminders_post
+    FOREIGN KEY (post_id) REFERENCES posts (id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_announcement_reminders_user
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;

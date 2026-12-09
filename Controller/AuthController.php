@@ -36,6 +36,7 @@ final class AuthController
             'full_name' => $user['full_name'],
             'email' => $user['email'],
             'house_no' => $user['house_no'],
+            'subdivision_lot_id' => $user['subdivision_lot_id'],
             'role' => $user['role'],
             'occupancy_type' => $user['occupancy_type'],
         ];
@@ -52,6 +53,7 @@ final class AuthController
         $occupancyType = (string) ($_POST['occupancy_type'] ?? '');
         $blockNo = trim((string) ($_POST['block_no'] ?? ''));
         $lotNo = trim((string) ($_POST['lot_no'] ?? ''));
+        $registrationCode = strtoupper(trim((string) ($_POST['registration_code'] ?? '')));
         $subdivisionLot = $this->resolveSubdivisionLot($blockNo, $lotNo);
         $password = (string) ($_POST['password'] ?? '');
 
@@ -59,15 +61,16 @@ final class AuthController
             || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254
             || mb_strlen($phone) > 32 || $subdivisionLot === null
             || !in_array($occupancyType, ['homeowner', 'tenant'], true)
+            || !preg_match('/^[A-F0-9]{16}$/D', $registrationCode)
             || strlen($password) < 10 || strlen($password) > 200) {
-            flash('error', 'Please complete each field, select an account type and a valid Block and Lot. Passwords must be at least 10 characters.');
+            flash('error', 'Please complete each field, enter a valid Block and Lot registration code, and use a password of at least 10 characters.');
             redirect_to('index.php?action=register');
         }
         if ($this->users->findByEmail($email) !== null) {
             flash('error', 'An account already uses that email address.');
             redirect_to('index.php?action=register');
         }
-        if ($occupancyType === 'homeowner' && $this->users->homeownerAddressTaken($houseNo)) {
+        if ($occupancyType === 'homeowner' && $this->users->homeownerAddressTaken($subdivisionLot['house_no'])) {
             flash('error', 'That lot is already reserved by another homeowner. Please select a different lot.');
             redirect_to('index.php?action=register');
         }
@@ -107,7 +110,8 @@ final class AuthController
                 $subdivisionLot['svg_id'],
                 $occupancyType,
                 $ownershipProof,
-                $ownershipProofName
+                $ownershipProofName,
+                $registrationCode
             );
         } catch (DomainException $exception) {
             $this->removeRegistrationProof($ownershipProof);
@@ -124,7 +128,7 @@ final class AuthController
             $this->removeRegistrationProof($ownershipProof);
             throw $exception;
         }
-        flash('success', 'Registration submitted. You can sign in once an HOA administrator approves your account.');
+        flash('success', 'Registration submitted. You can sign in once the required HOA administrator or homeowner approval is complete.');
         redirect_to('index.php?action=login');
     }
 

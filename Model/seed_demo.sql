@@ -8,6 +8,7 @@ DELETE FROM payments;
 DELETE FROM expenses;
 DELETE FROM fees;
 DELETE FROM posts;
+DELETE FROM registration_codes;
 DELETE FROM users;
 UPDATE subdivision_lots SET dues_status = NULL;
 

@@ -8,12 +8,16 @@ final class PortalRepository
     }
 
     // Return active posts with their author and engagement counts.
-    public function posts(?int $includePostId = null): array
+    public function posts(int $viewerId, bool $isAdmin, ?int $includePostId = null): array
     {
         $statement = $this->db->prepare(
             'SELECT p.id, p.user_id, p.title, p.body, p.post_image, p.category, p.status,
                     p.assigned_admin_id, p.due_date, assigned_admin.full_name AS assigned_admin_name,
-                    p.is_announcement, p.is_pinned, p.created_at,
+                    p.is_announcement, p.is_pinned, p.announcement_due_date,
+                    p.announcement_audience, p.announcement_block, p.announcement_action,
+                    p.linked_fee_id, linked_fee.title AS linked_fee_title,
+                    linked_fee.amount AS linked_fee_amount,
+                    p.created_at,
                     u.full_name, u.house_no,
                     (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
                     (SELECT COUNT(*) FROM reactions r WHERE r.post_id = p.id AND r.type = \'upvote\') AS upvote_count,
@@ -22,26 +26,63 @@ final class PortalRepository
              FROM posts p
              INNER JOIN users u ON u.id = p.user_id
              LEFT JOIN users assigned_admin ON assigned_admin.id = p.assigned_admin_id
+             LEFT JOIN users viewer ON viewer.id = :viewer_id
+             LEFT JOIN subdivision_lots viewer_lot ON viewer_lot.svg_id = viewer.subdivision_lot_id
+             LEFT JOIN fees linked_fee ON linked_fee.id = p.linked_fee_id
              WHERE u.status = \'approved\' AND p.is_archived = FALSE
+               AND (
+                 p.is_announcement = FALSE OR :viewer_is_admin = 1
+                 OR (
+                   viewer.status = \'approved\'
+                   AND (
+                     p.announcement_audience = \'all\'
+                     OR (p.announcement_audience = \'homeowners\' AND viewer.occupancy_type = \'homeowner\')
+                     OR (p.announcement_audience = \'tenants\' AND viewer.occupancy_type = \'tenant\')
+                     OR (p.announcement_audience = \'block\' AND viewer_lot.block_no = p.announcement_block)
+                   )
+                 )
+               )
              ORDER BY (p.id = :include_post_id) DESC, p.is_pinned DESC, p.created_at DESC
              LIMIT 100'
         );
-        $statement->execute(['include_post_id' => $includePostId]);
+        $statement->execute([
+            'viewer_id' => $viewerId,
+            'viewer_is_admin' => $isAdmin ? 1 : 0,
+            'include_post_id' => $includePostId,
+        ]);
 
         return $statement->fetchAll();
     }
 
-    public function postImagePath(int $postId): ?string
+    public function postImagePath(int $postId, int $viewerId, bool $isAdmin): ?string
     {
         $statement = $this->db->prepare(
             "SELECT p.post_image
              FROM posts p
              INNER JOIN users u ON u.id = p.user_id
-             WHERE p.id = :id AND p.is_archived = FALSE
-               AND u.status = 'approved'
+             LEFT JOIN users viewer ON viewer.id = :viewer_id
+             LEFT JOIN subdivision_lots viewer_lot
+               ON viewer_lot.svg_id = viewer.subdivision_lot_id
+             WHERE p.id = :id AND p.is_archived = FALSE AND u.status = 'approved'
+               AND (
+                 p.is_announcement = FALSE OR :viewer_is_admin = 1
+                 OR (
+                   viewer.status = 'approved'
+                   AND (
+                     p.announcement_audience = 'all'
+                     OR (p.announcement_audience = 'homeowners' AND viewer.occupancy_type = 'homeowner')
+                     OR (p.announcement_audience = 'tenants' AND viewer.occupancy_type = 'tenant')
+                     OR (p.announcement_audience = 'block' AND viewer_lot.block_no = p.announcement_block)
+                   )
+                 )
+               )
              LIMIT 1"
         );
-        $statement->execute(['id' => $postId]);
+        $statement->execute([
+            'id' => $postId,
+            'viewer_id' => $viewerId,
+            'viewer_is_admin' => $isAdmin ? 1 : 0,
+        ]);
         $path = $statement->fetchColumn();
 
         return is_string($path) && $path !== '' ? $path : null;
@@ -103,12 +144,63 @@ final class PortalRepository
     {
         return $this->db->query(
             'SELECT p.id, p.title, p.body, p.is_pinned, p.is_archived, p.created_at,
-                    u.full_name
+                    p.announcement_due_date, p.announcement_audience, p.announcement_block,
+                    p.announcement_action, p.linked_fee_id, linked_fee.title AS linked_fee_title,
+                    u.full_name,
+                    (SELECT COUNT(*) FROM users audience
+                     LEFT JOIN subdivision_lots audience_lot
+                       ON audience_lot.svg_id = audience.subdivision_lot_id
+                     WHERE audience.role = \'resident\' AND audience.status = \'approved\'
+                       AND CASE p.announcement_audience
+                         WHEN \'all\' THEN TRUE
+                         WHEN \'homeowners\' THEN audience.occupancy_type = \'homeowner\'
+                         WHEN \'tenants\' THEN audience.occupancy_type = \'tenant\'
+                         WHEN \'block\' THEN audience_lot.block_no = p.announcement_block
+                         ELSE FALSE
+                       END
+                    ) AS audience_count,
+                    (SELECT COUNT(*) FROM announcement_responses ar
+                     WHERE ar.post_id = p.id) AS response_count,
+                    (SELECT COUNT(*) FROM announcement_responses ar
+                     WHERE ar.post_id = p.id AND ar.response = \'acknowledged\') AS acknowledged_count,
+                    (SELECT COUNT(*) FROM announcement_responses ar
+                     WHERE ar.post_id = p.id AND ar.response = \'attending\') AS attending_count,
+                    (SELECT COUNT(*) FROM announcement_responses ar
+                     WHERE ar.post_id = p.id AND ar.response = \'not_attending\') AS not_attending_count
              FROM posts p
              INNER JOIN users u ON u.id = p.user_id
+             LEFT JOIN fees linked_fee ON linked_fee.id = p.linked_fee_id
              WHERE p.is_announcement = TRUE
              ORDER BY p.created_at DESC, p.id DESC'
         )->fetchAll();
+    }
+
+    public function announcementFeeOptions(): array
+    {
+        return $this->db->query(
+            'SELECT id, title, amount, due_date FROM fees ORDER BY due_date DESC, id DESC'
+        )->fetchAll();
+    }
+
+    public function announcementResponses(int $userId, array $postIds): array
+    {
+        if ($postIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($postIds), '?'));
+        $statement = $this->db->prepare(
+            "SELECT post_id, response, updated_at
+             FROM announcement_responses
+             WHERE user_id = ? AND post_id IN ($placeholders)"
+        );
+        $statement->execute(array_merge([$userId], $postIds));
+        $responses = [];
+        foreach ($statement->fetchAll() as $row) {
+            $responses[(int) $row['post_id']] = $row;
+        }
+
+        return $responses;
     }
 
     public function adminOverviewReport(): array
@@ -500,14 +592,27 @@ final class PortalRepository
         $statement = $this->db->prepare(
             "INSERT INTO comments (post_id, user_id, body)
              SELECT :post_id, :user_id, :body
-             FROM posts p INNER JOIN users u ON u.id = p.user_id
-             WHERE p.id = :post_check AND u.status = 'approved'"
+             FROM posts p
+             INNER JOIN users author ON author.id = p.user_id
+             INNER JOIN users viewer ON viewer.id = :viewer_id
+             LEFT JOIN subdivision_lots viewer_lot
+               ON viewer_lot.svg_id = viewer.subdivision_lot_id
+             WHERE p.id = :post_check AND p.is_archived = FALSE
+               AND author.status = 'approved' AND viewer.status = 'approved'
+               AND (
+                 viewer.role = 'admin' OR p.is_announcement = FALSE
+                 OR p.announcement_audience = 'all'
+                 OR (p.announcement_audience = 'homeowners' AND viewer.occupancy_type = 'homeowner')
+                 OR (p.announcement_audience = 'tenants' AND viewer.occupancy_type = 'tenant')
+                 OR (p.announcement_audience = 'block' AND viewer_lot.block_no = p.announcement_block)
+               )"
         );
         $statement->execute([
             'post_id' => $postId,
             'user_id' => $userId,
             'body' => trim($body),
             'post_check' => $postId,
+            'viewer_id' => $userId,
         ]);
         if ($statement->rowCount() !== 1) {
             throw new DomainException('That community post is not available.');
@@ -597,35 +702,226 @@ final class PortalRepository
         return (int) $this->db->lastInsertId();
     }
 
-    public function createAnnouncement(int $userId, string $title, string $body, bool $pinned): void
+    public function createAnnouncement(
+        int $userId,
+        string $title,
+        string $body,
+        bool $pinned,
+        ?string $dueDate,
+        string $audience,
+        ?int $audienceBlock,
+        string $action,
+        ?int $linkedFeeId
+    ): void {
+        if (!in_array($audience, ['all', 'homeowners', 'tenants', 'block'], true)
+            || !in_array($action, ['none', 'acknowledge', 'rsvp'], true)
+            || ($audience === 'block' && (!$audienceBlock || $audienceBlock < 1))
+            || ($audience !== 'block' && $audienceBlock !== null)
+            || ($action !== 'none' && $dueDate === null)
+            || ($dueDate !== null && $dueDate < date('Y-m-d'))) {
+            throw new DomainException('Enter a valid audience, response requirement, and future deadline.');
+        }
+
+        if ($audience === 'block') {
+            $blockExists = $this->db->prepare(
+                'SELECT 1 FROM subdivision_lots WHERE block_no = :block_no LIMIT 1'
+            );
+            $blockExists->execute(['block_no' => $audienceBlock]);
+            if ($blockExists->fetchColumn() === false) {
+                throw new DomainException('The selected block is unavailable.');
+            }
+        }
+        if ($linkedFeeId !== null) {
+            $feeExists = $this->db->prepare('SELECT 1 FROM fees WHERE id = :id');
+            $feeExists->execute(['id' => $linkedFeeId]);
+            if ($feeExists->fetchColumn() === false) {
+                throw new DomainException('The selected fee is unavailable.');
+            }
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $statement = $this->db->prepare(
+                "INSERT INTO posts (
+                    user_id, title, body, category, is_announcement, is_pinned,
+                    announcement_due_date, announcement_audience, announcement_block,
+                    announcement_action, linked_fee_id
+                 ) VALUES (
+                    :user_id, :title, :body, 'concern', TRUE, :is_pinned,
+                    :due_date, :audience, :audience_block, :action, :linked_fee_id
+                 )"
+            );
+            $statement->execute([
+                'user_id' => $userId,
+                'title' => trim($title),
+                'body' => trim($body),
+                'is_pinned' => $pinned,
+                'due_date' => $dueDate,
+                'audience' => $audience,
+                'audience_block' => $audienceBlock,
+                'action' => $action,
+                'linked_fee_id' => $linkedFeeId,
+            ]);
+            $postId = (int) $this->db->lastInsertId();
+
+            $notification = $this->db->prepare(
+                "INSERT INTO notifications (user_id, type, message, link)
+                 SELECT audience.id, 'announcement', :message,
+                        CONCAT('?page=home&post=', :post_id)
+                 FROM users audience
+                 LEFT JOIN subdivision_lots audience_lot
+                   ON audience_lot.svg_id = audience.subdivision_lot_id
+                 WHERE audience.role = 'resident' AND audience.status = 'approved'
+                   AND CASE :audience
+                     WHEN 'all' THEN TRUE
+                     WHEN 'homeowners' THEN audience.occupancy_type = 'homeowner'
+                     WHEN 'tenants' THEN audience.occupancy_type = 'tenant'
+                     WHEN 'block' THEN audience_lot.block_no = :audience_block
+                     ELSE FALSE
+                   END"
+            );
+            $notification->execute([
+                'message' => 'New community announcement: ' . trim($title),
+                'post_id' => $postId,
+                'audience' => $audience,
+                'audience_block' => $audienceBlock,
+            ]);
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function respondToAnnouncement(int $postId, int $userId, string $response): void
+    {
+        $this->db->beginTransaction();
+        try {
+            $statement = $this->db->prepare(
+                "SELECT p.announcement_action, p.announcement_due_date
+                 FROM posts p
+                 INNER JOIN users viewer
+                   ON viewer.id = :user_id AND viewer.role = 'resident'
+                  AND viewer.status = 'approved'
+                 LEFT JOIN subdivision_lots viewer_lot
+                   ON viewer_lot.svg_id = viewer.subdivision_lot_id
+                 WHERE p.id = :post_id AND p.is_announcement = TRUE
+                   AND p.is_archived = FALSE
+                   AND (
+                     p.announcement_audience = 'all'
+                     OR (p.announcement_audience = 'homeowners' AND viewer.occupancy_type = 'homeowner')
+                     OR (p.announcement_audience = 'tenants' AND viewer.occupancy_type = 'tenant')
+                     OR (p.announcement_audience = 'block' AND viewer_lot.block_no = p.announcement_block)
+                   )
+                 FOR UPDATE"
+            );
+            $statement->execute(['user_id' => $userId, 'post_id' => $postId]);
+            $announcement = $statement->fetch();
+            if ($announcement === false) {
+                throw new DomainException('This announcement is unavailable to your account.');
+            }
+            if ($announcement['announcement_due_date'] !== null
+                && $announcement['announcement_due_date'] < date('Y-m-d')) {
+                throw new DomainException('The response deadline for this announcement has passed.');
+            }
+
+            $action = $announcement['announcement_action'];
+            $validResponse = ($action === 'acknowledge' && $response === 'acknowledged')
+                || ($action === 'rsvp' && in_array($response, ['attending', 'not_attending'], true));
+            if (!$validResponse) {
+                throw new DomainException('Choose a response that matches this announcement.');
+            }
+
+            $saveResponse = $this->db->prepare(
+                'INSERT INTO announcement_responses (post_id, user_id, response)
+                 VALUES (:post_id, :user_id, :response)
+                 ON DUPLICATE KEY UPDATE response = VALUES(response), updated_at = CURRENT_TIMESTAMP'
+            );
+            $saveResponse->execute([
+                'post_id' => $postId,
+                'user_id' => $userId,
+                'response' => $response,
+            ]);
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    public function deliverAnnouncementReminders(int $userId): void
     {
         $statement = $this->db->prepare(
-            "INSERT INTO posts (user_id, title, body, category, is_announcement, is_pinned)
-             VALUES (:user_id, :title, :body, 'concern', TRUE, :is_pinned)"
+            "SELECT p.id, p.title, p.announcement_due_date
+             FROM posts p
+             INNER JOIN users viewer
+               ON viewer.id = :user_id AND viewer.role = 'resident'
+              AND viewer.status = 'approved'
+             LEFT JOIN subdivision_lots viewer_lot
+               ON viewer_lot.svg_id = viewer.subdivision_lot_id
+             LEFT JOIN announcement_responses response
+               ON response.post_id = p.id AND response.user_id = viewer.id
+             WHERE p.is_announcement = TRUE AND p.is_archived = FALSE
+               AND p.announcement_action IN ('acknowledge', 'rsvp')
+               AND p.announcement_due_date BETWEEN CURRENT_DATE
+                   AND DATE_ADD(CURRENT_DATE, INTERVAL 3 DAY)
+               AND response.user_id IS NULL
+               AND CASE p.announcement_audience
+                 WHEN 'all' THEN TRUE
+                 WHEN 'homeowners' THEN viewer.occupancy_type = 'homeowner'
+                 WHEN 'tenants' THEN viewer.occupancy_type = 'tenant'
+                 WHEN 'block' THEN viewer_lot.block_no = p.announcement_block
+                 ELSE FALSE
+               END
+             FOR UPDATE"
         );
-        $statement->execute([
-            'user_id' => $userId,
-            'title' => trim($title),
-            'body' => trim($body),
-            'is_pinned' => $pinned,
-        ]);
-        $postId = (int) $this->db->lastInsertId();
-
-        $notification = $this->db->prepare(
-            "INSERT INTO notifications (user_id, type, message, link)
-             SELECT id, 'announcement', :message, CONCAT('?page=home#post-', :post_id)
-             FROM users
-             WHERE status = 'approved' AND id <> :author_id"
+        $saveDelivery = $this->db->prepare(
+            'INSERT IGNORE INTO announcement_reminder_deliveries (post_id, user_id, reminder_type)
+             VALUES (:post_id, :user_id, :reminder_type)'
         );
-        $notification->execute([
-            'message' => 'New community announcement: ' . trim($title),
-            'post_id' => $postId,
-            'author_id' => $userId,
-        ]);
+        $saveNotification = $this->db->prepare(
+            'INSERT INTO notifications (user_id, type, message, link)
+             VALUES (:user_id, \'reminder\', :message, :link)'
+        );
+        $this->db->beginTransaction();
+        try {
+            $statement->execute(['user_id' => $userId]);
+            foreach ($statement->fetchAll() as $announcement) {
+                $reminderType = $announcement['announcement_due_date'] === date('Y-m-d')
+                    ? 'deadline'
+                    : 'three_days';
+                $saveDelivery->execute([
+                    'post_id' => $announcement['id'],
+                    'user_id' => $userId,
+                    'reminder_type' => $reminderType,
+                ]);
+                if ($saveDelivery->rowCount() === 1) {
+                    $saveNotification->execute([
+                        'user_id' => $userId,
+                        'message' => 'Action needed: "' . $announcement['title']
+                            . '" is due ' . date('M j, Y', strtotime($announcement['announcement_due_date'])) . '.',
+                        'link' => '?page=home&post=' . (int) $announcement['id'],
+                    ]);
+                }
+            }
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
     }
 
     public function toggleReaction(int $postId, int $userId, string $type = 'upvote'): array
     {
+        if (!$this->postVisibleToUser($postId, $userId)) {
+            throw new DomainException('That community post is not available.');
+        }
         $type = $type === 'downvote' ? 'downvote' : 'upvote';
         $existing = $this->db->prepare(
             'SELECT id, type FROM reactions WHERE post_id = :post_id AND user_id = :user_id'
@@ -709,6 +1005,31 @@ final class PortalRepository
             'downvotes' => $downvotes,
             'count' => $upvotes,
         ];
+    }
+
+    private function postVisibleToUser(int $postId, int $userId): bool
+    {
+        $statement = $this->db->prepare(
+            "SELECT 1
+             FROM posts p
+             INNER JOIN users author ON author.id = p.user_id
+             INNER JOIN users viewer ON viewer.id = :user_id
+             LEFT JOIN subdivision_lots viewer_lot
+               ON viewer_lot.svg_id = viewer.subdivision_lot_id
+             WHERE p.id = :post_id AND p.is_archived = FALSE
+               AND author.status = 'approved' AND viewer.status = 'approved'
+               AND (
+                 viewer.role = 'admin' OR p.is_announcement = FALSE
+                 OR p.announcement_audience = 'all'
+                 OR (p.announcement_audience = 'homeowners' AND viewer.occupancy_type = 'homeowner')
+                 OR (p.announcement_audience = 'tenants' AND viewer.occupancy_type = 'tenant')
+                 OR (p.announcement_audience = 'block' AND viewer_lot.block_no = p.announcement_block)
+               )
+             LIMIT 1"
+        );
+        $statement->execute(['user_id' => $userId, 'post_id' => $postId]);
+
+        return $statement->fetchColumn() !== false;
     }
 
     public function feesForResident(int $userId): array
@@ -797,19 +1118,58 @@ final class PortalRepository
         }
     }
 
-    public function paymentHistory(int $userId): array
+    public function feeTransactionHistory(int $userId): array
     {
         $statement = $this->db->prepare(
-            'SELECT p.id, p.amount, p.method, p.reference_no, p.status, p.remarks, p.provider,
-                    p.proof_image, p.created_at, f.title
-             FROM payments p
-             INNER JOIN fees f ON f.id = p.fee_id
-             WHERE p.user_id = :user_id
-             ORDER BY p.created_at DESC LIMIT 50'
+            'SELECT f.id AS fee_id, f.title, f.description, f.amount AS fee_amount,
+                    f.due_date, f.type, f.created_at AS charged_at,
+                    fee_creator.full_name AS fee_creator_name,
+                    p.id AS payment_id, p.amount AS payment_amount, p.method,
+                    p.reference_no, p.status, p.remarks, p.provider, p.proof_image,
+                    p.created_at AS submitted_at, p.verified_at,
+                    reviewer.full_name AS reviewer_name
+             FROM fees f
+             INNER JOIN users fee_creator ON fee_creator.id = f.created_by
+             LEFT JOIN payments p ON p.fee_id = f.id AND p.user_id = :user_id
+             LEFT JOIN users reviewer ON reviewer.id = p.verified_by
+             ORDER BY f.created_at DESC, f.id DESC, p.created_at ASC, p.id ASC'
         );
         $statement->execute(['user_id' => $userId]);
 
-        return $statement->fetchAll();
+        $transactions = [];
+        foreach ($statement->fetchAll() as $row) {
+            $feeId = (int) $row['fee_id'];
+            if (!isset($transactions[$feeId])) {
+                $transactions[$feeId] = [
+                    'fee_id' => $feeId,
+                    'title' => $row['title'],
+                    'description' => $row['description'],
+                    'fee_amount' => $row['fee_amount'],
+                    'due_date' => $row['due_date'],
+                    'type' => $row['type'],
+                    'charged_at' => $row['charged_at'],
+                    'fee_creator_name' => $row['fee_creator_name'],
+                    'payments' => [],
+                ];
+            }
+            if ($row['payment_id'] !== null) {
+                $transactions[$feeId]['payments'][] = [
+                    'id' => (int) $row['payment_id'],
+                    'amount' => $row['payment_amount'],
+                    'method' => $row['method'],
+                    'reference_no' => $row['reference_no'],
+                    'status' => $row['status'],
+                    'remarks' => $row['remarks'],
+                    'provider' => $row['provider'],
+                    'proof_image' => $row['proof_image'],
+                    'submitted_at' => $row['submitted_at'],
+                    'verified_at' => $row['verified_at'],
+                    'reviewer_name' => $row['reviewer_name'],
+                ];
+            }
+        }
+
+        return array_values($transactions);
     }
 
     public function notifications(int $userId): array
@@ -875,6 +1235,23 @@ final class PortalRepository
         )->fetchAll();
     }
 
+    public function reviewedPayments(): array
+    {
+        return $this->db->query(
+            "SELECT p.id, p.amount, p.method, p.reference_no, p.status, p.remarks,
+                    p.provider, p.proof_image, p.created_at, p.verified_at,
+                    u.full_name, u.house_no, f.title, reviewer.full_name AS reviewer_name
+             FROM payments p
+             INNER JOIN users u ON u.id = p.user_id
+             INNER JOIN fees f ON f.id = p.fee_id
+             LEFT JOIN users reviewer ON reviewer.id = p.verified_by
+             WHERE p.status IN ('verified', 'rejected')
+               AND p.verified_at IS NOT NULL
+             ORDER BY p.verified_at DESC, p.id DESC
+             LIMIT 100"
+        )->fetchAll();
+    }
+
     public function reviewPayment(int $paymentId, int $reviewerId, string $status, string $remarks): bool
     {
         $statement = $this->db->prepare(
@@ -919,11 +1296,17 @@ final class PortalRepository
         string $amount,
         string $category,
         string $expenseDate,
-        ?string $receiptPath
+        ?string $receiptPath,
+        bool $shareReceiptWithResidents
     ): void {
         $statement = $this->db->prepare(
-            'INSERT INTO expenses (description, amount, category, expense_date, receipt_image, recorded_by)
-             VALUES (:description, :amount, :category, :expense_date, :receipt_image, :recorded_by)'
+            'INSERT INTO expenses (
+                description, amount, category, expense_date, receipt_image,
+                receipt_shared_with_residents, recorded_by
+             ) VALUES (
+                :description, :amount, :category, :expense_date, :receipt_image,
+                :receipt_shared_with_residents, :recorded_by
+             )'
         );
         $statement->execute([
             'description' => trim($description),
@@ -931,6 +1314,7 @@ final class PortalRepository
             'category' => trim($category),
             'expense_date' => $expenseDate,
             'receipt_image' => $receiptPath,
+            'receipt_shared_with_residents' => $shareReceiptWithResidents,
             'recorded_by' => $recordedBy,
         ]);
     }
@@ -939,10 +1323,118 @@ final class PortalRepository
     {
         return $this->db->query(
             'SELECT e.id, e.description, e.amount, e.category, e.expense_date,
-                    e.receipt_image, e.created_at, u.full_name
+                    e.receipt_image, e.receipt_shared_with_residents, e.created_at, u.full_name
              FROM expenses e INNER JOIN users u ON u.id = e.recorded_by
              ORDER BY e.expense_date DESC, e.id DESC LIMIT 100'
         )->fetchAll();
+    }
+
+    public function communityFinancialSummary(): array
+    {
+        return $this->db->query(
+            "SELECT
+                (SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'verified'
+                   AND COALESCE(provider, '') <> 'demo'
+                   AND verified_at >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND verified_at < DATE_ADD(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01'), INTERVAL 1 MONTH)
+                ) AS collections_this_month,
+                (SELECT COALESCE(SUM(amount), 0) FROM expenses
+                 WHERE expense_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+                   AND expense_date <= CURRENT_DATE
+                ) AS expenses_this_month,
+                (SELECT COUNT(*) FROM users u
+                 INNER JOIN fees f ON f.due_date < CURRENT_DATE
+                 LEFT JOIN payments p ON p.id = (
+                     SELECT MAX(p2.id) FROM payments p2
+                     WHERE p2.user_id = u.id AND p2.fee_id = f.id
+                 )
+                 WHERE u.role = 'resident' AND u.status = 'approved'
+                   AND (p.id IS NULL OR p.status <> 'verified')
+                ) AS overdue_fee_obligations,
+                (SELECT COALESCE(SUM(f.amount), 0) FROM users u
+                 INNER JOIN fees f ON f.due_date < CURRENT_DATE
+                 LEFT JOIN payments p ON p.id = (
+                     SELECT MAX(p2.id) FROM payments p2
+                     WHERE p2.user_id = u.id AND p2.fee_id = f.id
+                 )
+                 WHERE u.role = 'resident' AND u.status = 'approved'
+                   AND (p.id IS NULL OR p.status <> 'verified')
+                ) AS overdue_fee_amount"
+        )->fetch();
+    }
+
+    public function communityExpenseCategories(): array
+    {
+        return $this->db->query(
+            "SELECT category, COUNT(*) AS expense_count, SUM(amount) AS total_amount
+             FROM expenses
+             WHERE expense_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+               AND expense_date <= CURRENT_DATE
+             GROUP BY category
+             ORDER BY total_amount DESC, category ASC"
+        )->fetchAll();
+    }
+
+    public function communityRecentExpenses(): array
+    {
+        return $this->db->query(
+            'SELECT id, amount, category, expense_date,
+                    CASE WHEN receipt_shared_with_residents = TRUE THEN receipt_image ELSE NULL END
+                        AS shared_receipt
+             FROM expenses
+             ORDER BY expense_date DESC, id DESC
+             LIMIT 10'
+        )->fetchAll();
+    }
+
+    public function setExpenseReceiptSharing(
+        int $expenseId,
+        int $adminId,
+        bool $shareWithResidents
+    ): bool {
+        $expense = $this->db->prepare(
+            "SELECT e.id
+             FROM expenses e
+             INNER JOIN users actor ON actor.id = :admin_id
+               AND actor.role = 'admin' AND actor.status = 'approved'
+             WHERE e.id = :expense_id AND e.receipt_image IS NOT NULL"
+        );
+        $expense->execute(['admin_id' => $adminId, 'expense_id' => $expenseId]);
+        if ($expense->fetchColumn() === false) {
+            return false;
+        }
+
+        $statement = $this->db->prepare(
+            'UPDATE expenses
+             SET receipt_shared_with_residents = :share_with_residents
+             WHERE id = :expense_id AND receipt_image IS NOT NULL'
+        );
+        $statement->execute([
+            'share_with_residents' => $shareWithResidents,
+            'expense_id' => $expenseId,
+        ]);
+
+        return true;
+    }
+
+    public function findExpenseReceipt(int $expenseId, int $viewerId): ?string
+    {
+        $statement = $this->db->prepare(
+            "SELECT e.receipt_image
+             FROM expenses e
+             INNER JOIN users viewer ON viewer.id = :viewer_id
+               AND viewer.status = 'approved'
+             WHERE e.id = :expense_id AND e.receipt_image IS NOT NULL
+               AND (
+                   viewer.role = 'admin'
+                   OR (viewer.role = 'resident' AND e.receipt_shared_with_residents = TRUE)
+               )"
+        );
+        $statement->execute(['viewer_id' => $viewerId, 'expense_id' => $expenseId]);
+        $path = $statement->fetchColumn();
+
+        return $path === false ? null : (string) $path;
     }
 
     public function findReceipt(int $paymentId, ?int $userId, bool $canReview): ?array

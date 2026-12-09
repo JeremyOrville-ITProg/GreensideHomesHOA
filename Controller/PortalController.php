@@ -72,6 +72,10 @@ final class PortalController
             $this->showReceipt();
             return;
         }
+        if ($action === 'expense-receipt' && $method === 'GET') {
+            $this->showExpenseReceipt();
+            return;
+        }
         if ($action === 'post-image' && $method === 'GET') {
             $this->showPostImage();
             return;
@@ -138,6 +142,7 @@ final class PortalController
         $_SESSION['user']['full_name'] = $freshUser['full_name'];
         $_SESSION['user']['email'] = $freshUser['email'];
         $_SESSION['user']['house_no'] = $freshUser['house_no'];
+        $_SESSION['user']['subdivision_lot_id'] = $freshUser['subdivision_lot_id'];
         $_SESSION['user']['role'] = $freshUser['role'];
         $_SESSION['user']['occupancy_type'] = $freshUser['occupancy_type'];
         $user = $_SESSION['user'];
@@ -175,15 +180,23 @@ final class PortalController
 
         $requestedPostId = filter_var($_GET['post'] ?? null, FILTER_VALIDATE_INT);
         $posts = $this->portal->posts(
+            (int) $user['id'],
+            $user['role'] === 'admin',
             is_int($requestedPostId) && $requestedPostId > 0 ? $requestedPostId : null
         );
         $postIds = array_map(static fn(array $post): int => (int) $post['id'], $posts);
+        $announcementResponses = $user['role'] === 'resident'
+            ? $this->portal->announcementResponses((int) $user['id'], $postIds)
+            : [];
+        if ($user['role'] === 'resident') {
+            $this->portal->deliverAnnouncementReminders((int) $user['id']);
+        }
         // Community comments: load the comment threads for the visible posts.
         $commentsByPost = $this->portal->commentsForPosts($postIds);
         $reactedPostIds = $this->portal->reactedPostIds((int) $user['id'], $postIds);
         $userReactions = $this->portal->userReactions((int) $user['id'], $postIds);
         $fees = $this->portal->feesForResident((int) $user['id']);
-        $paymentHistory = $this->portal->paymentHistory((int) $user['id']);
+        $transactionHistory = $this->portal->feeTransactionHistory((int) $user['id']);
         $notifications = $this->portal->notifications((int) $user['id']);
         $unreadCount = count(array_filter(
             $notifications,
@@ -196,14 +209,28 @@ final class PortalController
         $pendingTenants = $this->canManageTenants($user)
             ? $this->users->pendingTenantsForHomeowner((int) $user['id'])
             : [];
+        $registrationCodes = [];
+        if ($user['role'] === 'admin' && $page === 'admin' && $adminSection === 'resident-requests') {
+            $registrationCodes = $this->users->registrationCodesForAdmin();
+        } elseif ($user['role'] === 'resident' && $user['occupancy_type'] === 'homeowner') {
+            $registrationCodes = $this->users->registrationCodesForHomeowner((int) $user['id']);
+        }
         $subdivisionLots = $user['role'] === 'admin'
             ? (new SubdivisionRepository($this->db))->lots()
             : [];
         
         $pendingPayments = $this->canReviewPayments($user) ? $this->portal->pendingPayments() : [];
+        $reviewedPayments = $page === 'admin' && $adminSection === 'fees-payments'
+            && $user['role'] === 'admin'
+            ? $this->portal->reviewedPayments()
+            : [];
         $expenses = $this->canManageExpenses($user) ? $this->portal->expenses() : [];
         $announcements = $adminSection === 'announcements' && $user['role'] === 'admin'
             ? $this->portal->announcements()
+            : [];
+        $announcementFeeOptions = $page === 'admin' && $adminSection === 'announcements'
+            && $user['role'] === 'admin'
+            ? $this->portal->announcementFeeOptions()
             : [];
         $communityRequests = $page === 'admin' && $adminSection === 'community-requests'
             && $user['role'] === 'admin'
@@ -224,6 +251,16 @@ final class PortalController
         $adminReport = $page === 'admin' && $adminSection === 'overview' && $user['role'] === 'admin'
             ? $this->portal->adminOverviewReport()
             : [];
+        $communityFinancialSummary = [];
+        $communityExpenseCategories = [];
+        $communityRecentExpenses = [];
+        if ($user['role'] === 'resident' && $page === 'bills') {
+            $communityFinancialSummary = $this->portal->communityFinancialSummary();
+            $communityExpenseCategories = $this->portal->communityExpenseCategories();
+            $communityRecentExpenses = $this->portal->communityRecentExpenses();
+        } elseif ($page === 'admin' && $adminSection === 'overview' && $user['role'] === 'admin') {
+            $communityExpenseCategories = $this->portal->communityExpenseCategories();
+        }
         $flashMessage = consume_flash();
 
         require __DIR__ . '/../Views/dashboard.php';
@@ -362,19 +399,67 @@ final class PortalController
                 $this->requireRole(['admin']);
                 $title = trim((string) ($_POST['title'] ?? ''));
                 $body = trim((string) ($_POST['body'] ?? ''));
+                $dueDateInput = trim((string) ($_POST['announcement_due_date'] ?? ''));
+                $dueDate = $dueDateInput !== '' ? $dueDateInput : null;
+                $audience = (string) ($_POST['announcement_audience'] ?? '');
+                $audienceBlockInput = trim((string) ($_POST['announcement_block'] ?? ''));
+                $audienceBlock = $audienceBlockInput === ''
+                    ? null
+                    : filter_var($audienceBlockInput, FILTER_VALIDATE_INT);
+                $announcementAction = (string) ($_POST['announcement_action'] ?? '');
+                $linkedFeeInput = trim((string) ($_POST['linked_fee_id'] ?? ''));
+                $linkedFeeId = $linkedFeeInput === ''
+                    ? null
+                    : filter_var($linkedFeeInput, FILTER_VALIDATE_INT);
                 if ($title === '' || mb_strlen($title) > 200 || $body === ''
-                    || mb_strlen($body) > 10000) {
-                    flash('error', 'Enter an announcement title and message.');
-                        redirect_to('index.php?page=admin&section=announcements');
+                    || mb_strlen($body) > 10000
+                    || !in_array($audience, ['all', 'homeowners', 'tenants', 'block'], true)
+                    || ($audience === 'block' && (!is_int($audienceBlock) || $audienceBlock < 1))
+                    || ($audience !== 'block' && $audienceBlockInput !== '')
+                    || !in_array($announcementAction, ['none', 'acknowledge', 'rsvp'], true)
+                    || ($dueDate !== null && (!$this->validDate($dueDate) || $dueDate < date('Y-m-d')))
+                    || ($announcementAction !== 'none' && $dueDate === null)
+                    || ($linkedFeeInput !== '' && (!is_int($linkedFeeId) || $linkedFeeId < 1))) {
+                    flash('error', 'Enter a valid announcement title, message, audience, and action details.');
+                    redirect_to('index.php?page=admin&section=announcements');
                 }
-                $this->portal->createAnnouncement(
-                    $userId,
-                    $title,
-                    $body,
-                    isset($_POST['is_pinned'])
-                );
+                try {
+                    $this->portal->createAnnouncement(
+                        $userId,
+                        $title,
+                        $body,
+                        isset($_POST['is_pinned']),
+                        $dueDate,
+                        $audience,
+                        $audienceBlock,
+                        $announcementAction,
+                        $linkedFeeId
+                    );
+                } catch (DomainException $exception) {
+                    flash('error', $exception->getMessage());
+                    redirect_to('index.php?page=admin&section=announcements');
+                }
                 flash('success', 'The announcement was published and residents were notified.');
                 redirect_to('index.php?page=admin&section=announcements');
+
+            case 'announcement-response':
+                $this->requireRole(['resident']);
+                $postId = filter_var($_POST['post_id'] ?? null, FILTER_VALIDATE_INT);
+                $response = (string) ($_POST['response'] ?? '');
+                if (!$postId || !in_array($response, ['acknowledged', 'attending', 'not_attending'], true)) {
+                    flash('error', 'Choose a valid announcement response.');
+                    redirect_to('index.php?page=home');
+                }
+                try {
+                    $this->portal->respondToAnnouncement($postId, $userId, $response);
+                } catch (DomainException $exception) {
+                    flash('error', $exception->getMessage());
+                    redirect_to('index.php?page=home&post=' . $postId);
+                }
+                flash('success', $response === 'acknowledged'
+                    ? 'Your acknowledgment was recorded.'
+                    : 'Your RSVP was updated.');
+                redirect_to('index.php?page=home&post=' . $postId);
 
             case 'submit-payment':
                 $feeId = filter_var($_POST['fee_id'] ?? null, FILTER_VALIDATE_INT);
@@ -494,6 +579,39 @@ final class PortalController
                 flash('success', 'Tenant request marked as ' . $status . '.');
                 redirect_to('index.php?page=profile');
 
+            case 'create-registration-code':
+                $requestedLotId = $user['role'] === 'admin'
+                    ? trim((string) ($_POST['lot_id'] ?? ''))
+                    : null;
+                try {
+                    $code = $this->users->createRegistrationCode($userId, $requestedLotId);
+                } catch (DomainException $exception) {
+                    flash('error', $exception->getMessage());
+                    redirect_to($user['role'] === 'admin'
+                        ? 'index.php?page=admin&section=resident-requests'
+                        : 'index.php?page=profile');
+                }
+                $lotId = $requestedLotId ?? (string) ($user['subdivision_lot_id'] ?? '');
+                flash(
+                    'success',
+                    'One-time registration code for ' . $lotId . ': ' . $code
+                    . '. Share it only with the intended registrant; it expires in 24 hours.'
+                );
+                redirect_to($user['role'] === 'admin'
+                    ? 'index.php?page=admin&section=resident-requests'
+                    : 'index.php?page=profile');
+
+            case 'revoke-registration-code':
+                $codeId = filter_var($_POST['code_id'] ?? null, FILTER_VALIDATE_INT);
+                if (!$codeId || !$this->users->revokeRegistrationCode($userId, (int) $codeId)) {
+                    flash('error', 'That registration code is no longer active or cannot be revoked by your account.');
+                } else {
+                    flash('success', 'Registration code revoked.');
+                }
+                redirect_to($user['role'] === 'admin'
+                    ? 'index.php?page=admin&section=resident-requests'
+                    : 'index.php?page=profile');
+
             case 'create-expense':
                 $this->requireRole(['admin']);
                 $description = trim((string) ($_POST['description'] ?? ''));
@@ -507,6 +625,11 @@ final class PortalController
                     redirect_to('index.php?page=admin&section=expenses');
                 }
                 $receiptPath = store_private_upload($_FILES['receipt_image'] ?? [], 'expenses', false);
+                $shareReceiptWithResidents = ($_POST['share_receipt'] ?? '') === '1';
+                if ($shareReceiptWithResidents && $receiptPath === null) {
+                    flash('error', 'Upload a receipt before sharing it with residents.');
+                    redirect_to('index.php?page=admin&section=expenses');
+                }
                 try {
                     $this->portal->createExpense(
                         $userId,
@@ -514,7 +637,8 @@ final class PortalController
                         $amount,
                         $category,
                         $expenseDate,
-                        $receiptPath
+                        $receiptPath,
+                        $shareReceiptWithResidents
                     );
                 } catch (Throwable $exception) {
                     if ($receiptPath !== null) {
@@ -523,6 +647,27 @@ final class PortalController
                     throw $exception;
                 }
                 flash('success', 'Expense recorded.');
+                redirect_to('index.php?page=admin&section=expenses');
+
+            case 'set-expense-receipt-sharing':
+                $this->requireRole(['admin']);
+                $expenseId = filter_var($_POST['expense_id'] ?? null, FILTER_VALIDATE_INT);
+                $sharingChoice = $_POST['share_receipt'] ?? null;
+                if (!$expenseId || !in_array($sharingChoice, ['0', '1'], true)
+                    || !$this->portal->setExpenseReceiptSharing(
+                        (int) $expenseId,
+                        $userId,
+                        $sharingChoice === '1'
+                    )) {
+                    flash('error', 'That expense receipt could not be updated.');
+                } else {
+                    flash(
+                        'success',
+                        $sharingChoice === '1'
+                            ? 'Expense receipt shared with approved residents.'
+                            : 'Expense receipt is now admin-only.'
+                    );
+                }
                 redirect_to('index.php?page=admin&section=expenses');
 
             case 'paymongo-checkout':
@@ -582,7 +727,11 @@ final class PortalController
         if (!$postId || $body === '' || mb_strlen($body) > 2000) {
             json_response(['error' => 'Enter a comment of up to 2,000 characters.'], 422);
         }
-        $commentId = $this->portal->addComment($postId, (int) current_user()['id'], $body);
+        try {
+            $commentId = $this->portal->addComment($postId, (int) current_user()['id'], $body);
+        } catch (DomainException $exception) {
+            json_response(['error' => $exception->getMessage()], 404);
+        }
         json_response([
             'success' => true,
             'id' => $commentId,
@@ -600,9 +749,14 @@ final class PortalController
             json_response(['error' => 'Choose a valid post.'], 422);
         }
         $type = in_array($_POST['type'] ?? '', ['upvote', 'downvote'], true) ? $_POST['type'] : 'upvote';
+        try {
+            $reaction = $this->portal->toggleReaction($postId, (int) current_user()['id'], $type);
+        } catch (DomainException $exception) {
+            json_response(['error' => $exception->getMessage()], 404);
+        }
         json_response([
             'success' => true,
-            ...$this->portal->toggleReaction($postId, (int) current_user()['id'], $type),
+            ...$reaction,
         ]);
     }
 
@@ -657,10 +811,58 @@ final class PortalController
         exit;
     }
 
+    private function showExpenseReceipt(): never
+    {
+        $user = current_user();
+        if (!in_array($user['role'], ['admin', 'resident'], true)) {
+            http_response_code(403);
+            exit('You do not have permission to view expense receipts.');
+        }
+
+        $expenseId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        $receiptPath = $expenseId
+            ? $this->portal->findExpenseReceipt((int) $expenseId, (int) $user['id'])
+            : null;
+        if ($receiptPath === null
+            || !preg_match('#\Aexpenses/[a-f0-9]{48}\.(?:jpg|png|webp|pdf)\z#D', $receiptPath)) {
+            http_response_code(404);
+            exit('Expense receipt not found.');
+        }
+
+        $storage = realpath(__DIR__ . '/../storage');
+        $path = realpath(__DIR__ . '/../storage/' . $receiptPath);
+        if ($path === false || $storage === false
+            || !str_starts_with($path, $storage . DIRECTORY_SEPARATOR)
+            || !is_file($path)) {
+            http_response_code(404);
+            exit('Expense receipt not found.');
+        }
+
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($path);
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+            http_response_code(415);
+            exit('Unsupported expense receipt type.');
+        }
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . (string) filesize($path));
+        header('Content-Disposition: inline; filename="expense-receipt"');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        readfile($path);
+        exit;
+    }
+
     private function showPostImage(): never
     {
         $postId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
-        $imagePath = $postId ? $this->portal->postImagePath((int) $postId) : null;
+        $viewer = current_user();
+        $imagePath = $postId
+            ? $this->portal->postImagePath(
+                (int) $postId,
+                (int) $viewer['id'],
+                $viewer['role'] === 'admin'
+            )
+            : null;
         if ($imagePath === null
             || !preg_match('#\Aposts/[a-f0-9]{48}\.(?:jpg|png|webp)\z#D', $imagePath)) {
             http_response_code(404);

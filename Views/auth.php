@@ -86,6 +86,9 @@ $reservedHomeownerAddresses ??= [];
                         </div>
                     </div>
                     <p class="auth-field-hint">Homeowner registrations reserve the selected lot. Tenant accounts can still use the same address.</p>
+                    <label for="registration-code">Block and Lot registration code</label>
+                    <input id="registration-code" name="registration_code" type="text" minlength="16" maxlength="16" pattern="[A-Fa-f0-9]{16}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Enter the code from your homeowner or admin" required>
+                    <p class="auth-field-hint">The code must match your selected lot, can be used once, and expires after 24 hours. Your account still needs approval.</p>
                 <?php endif; ?>
                 <label for="password">Password</label>
                 <input id="password" name="password" type="password" minlength="<?= $isRegister ? '10' : '1' ?>" maxlength="200" autocomplete="<?= $isRegister ? 'new-password' : 'current-password' ?>" placeholder="<?= $isRegister ? 'At least 10 characters' : 'Enter your password' ?>" required>
